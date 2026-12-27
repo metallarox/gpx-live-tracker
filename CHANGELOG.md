@@ -1,6 +1,9 @@
 # Changelog - GPX Live Tracker
 *creato da Elia Parussini*
 
+## v1.5.1 - 2026-12-27
+- Il percorso di prova predefinito è `Prova_Codroipo_Villa_Manin.gpx`; schermate rifatte su questo percorso.
+
 ## v1.5.0 - 2026-12-27
 - **Test della rete lungo il percorso** (scheda "Rete Wi-Fi", per ora solo Linux; in simulazione ovunque):
   - segnale Wi-Fi ogni secondo: RSSI (dBm), qualità, velocità di collegamento, SSID, BSSID, canale
@@ -71,4 +74,4 @@
 - Lettura GPS NMEA da USB con ricerca automatica di porta e baud, ricollegamento automatico.
 - Aggancio alla traccia robusto nei tratti di andata e ritorno.
 - Pannello di controllo protetto da chiave, stato salvato su file, simulatore.
-- Percorso FurlRun 2027 incluso, Leaflet incluso (nessuna CDN).
+- Leaflet incluso (nessuna CDN).
