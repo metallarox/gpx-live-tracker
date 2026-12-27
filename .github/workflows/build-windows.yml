@@ -27,11 +27,13 @@ jobs:
           --name GPX_Live_Tracker
           --icon icona.ico
           --add-data "index.html;."
+          --add-data "rete.html;."
           --add-data "static;static"
           --add-data "FurlRun_2027.gpx;."
           --add-data "esempio.gpx;."
           --add-data "Prova_Codroipo_Villa_Manin.gpx;."
           --hidden-import serial.tools.list_ports
+          --hidden-import netmon
           gui.py
 
       - name: Prepara il pacchetto

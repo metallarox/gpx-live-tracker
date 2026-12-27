@@ -689,7 +689,7 @@ class Simulator(threading.Thread):
 # --------------------------------------------------------------------------- #
 #  Server web
 # --------------------------------------------------------------------------- #
-def make_handler(race, admin_key):
+def make_handler(race, admin_key, ctx=None):
     if race.track is not None:
         payload = race.track.client_payload(race.title)
         payload['mode'] = 'percorso'
@@ -742,6 +742,56 @@ def make_handler(race, admin_key):
                 except ValueError:
                     n, rev = 0, 0
                 self._json(race.trail_since(max(0, n), rev))
+            elif path == '/speed/down':  # speed test locale: misura solo il tratto di rete fino a questo PC
+                q = parse_qs(urlparse(self.path).query)
+                try:
+                    n = max(0, min(int(q.get('bytes', ['0'])[0]), 200_000_000))
+                except ValueError:
+                    n = 0
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/octet-stream')
+                self.send_header('Content-Length', str(n))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                blk = SPEED_BLOCK
+                try:
+                    while n > 0:
+                        part = blk if n >= len(blk) else blk[:n]
+                        self.wfile.write(part)
+                        n -= len(part)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # il client chiude quando ha misurato abbastanza
+            elif path in ('/rete', '/rete.html'):
+                with open(os.path.join(RES, 'rete.html'), 'rb') as f:
+                    self._send(200, f.read(), 'text/html; charset=utf-8')
+            elif path in ('/api/rete', '/rete.csv', '/rete.geojson', '/rete_drivetest.csv'):
+                q = parse_qs(urlparse(self.path).query)
+                if not secrets.compare_digest(q.get('admin', [''])[0], admin_key):
+                    return self._send(403, b'chiave admin errata', 'text/plain')
+                nm = getattr(ctx, 'netmon', None) if ctx else None
+                if path == '/api/rete':
+                    if nm is None:
+                        return self._json({'active': False, 'samples': [], 'speeds': [], 'live': {}})
+                    try:
+                        a, b = int(q.get('s', ['0'])[0]), int(q.get('v', ['0'])[0])
+                    except ValueError:
+                        a = b = 0
+                    return self._json(nm.snapshot(max(0, a), max(0, b)))
+                if nm is None:
+                    return self._send(404, b'nessun test rete', 'text/plain')
+                csv_mode = path.endswith('.csv')
+                if path == '/rete_drivetest.csv':
+                    body = nm.drivetest_csv().encode('utf-8')
+                    fn = time.strftime('WIFI_%Y%m%d_%H%M%S', time.localtime(nm.t_start)) + '.csv'
+                else:
+                    body = (nm.csv_text() if csv_mode else nm.geojson()).encode('utf-8-sig' if csv_mode else 'utf-8')
+                    fn = time.strftime('test_rete_%Y-%m-%d_%H%M') + ('.csv' if csv_mode else '.geojson')
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/csv; charset=utf-8' if csv_mode else 'application/geo+json')
+                self.send_header('Content-Disposition', f'attachment; filename="{fn}"')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
             elif path == '/traccia.gpx':
                 q = parse_qs(urlparse(self.path).query)
                 if not secrets.compare_digest(q.get('admin', [''])[0], admin_key):
@@ -757,6 +807,18 @@ def make_handler(race, admin_key):
                 self._send(404, b'not found', 'text/plain')
 
         def do_POST(self):
+            if urlparse(self.path).path == '/speed/up':
+                try:
+                    n = max(0, min(int(self.headers.get('Content-Length', 0)), 200_000_000))
+                except ValueError:
+                    n = 0
+                got = 0
+                while got < n:
+                    chunk = self.rfile.read(min(65536, n - got))
+                    if not chunk:
+                        break
+                    got += len(chunk)
+                return self._json({'bytes': got})
             if urlparse(self.path).path != '/api/admin':
                 return self._send(404, b'not found', 'text/plain')
             try:
@@ -773,6 +835,9 @@ def make_handler(race, admin_key):
             self._json(race.snapshot() if ok else {'error': 'azione non valida'}, 200 if ok else 400)
 
     return Handler
+
+
+SPEED_BLOCK = os.urandom(256 * 1024)
 
 
 def lan_ips():
@@ -818,7 +883,8 @@ class TrackerServer:
         self.http_port, self.log = http_port, log
         self.source = (Simulator(self.race, sim, log) if sim is not None
                        else GPSReader(self.race, port, baud, log))
-        self.httpd = ThreadingHTTPServer(('0.0.0.0', http_port), make_handler(self.race, self.admin_key))
+        self.netmon = None
+        self.httpd = ThreadingHTTPServer(('0.0.0.0', http_port), make_handler(self.race, self.admin_key, self))
         self.httpd.daemon_threads = True
         self._thr = None
 
@@ -827,7 +893,21 @@ class TrackerServer:
         self._thr = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self._thr.start()
 
+    def start_netmon(self, **kw):
+        """Avvia il test della rete (segnale Wi-Fi + speed test) legato alla posizione."""
+        import netmon
+        self.stop_netmon()
+        self.netmon = netmon.NetMonitor(self.race, log=self.log, save_dir=HERE, **kw)
+        self.netmon.start()
+        return self.netmon
+
+    def stop_netmon(self):
+        if self.netmon and self.netmon.is_alive():
+            self.netmon.stop()
+            self.netmon.join(timeout=3)
+
     def stop(self):
+        self.stop_netmon()
         self.source.stop()
         self.httpd.shutdown()
         self.httpd.server_close()
@@ -838,7 +918,9 @@ class TrackerServer:
         ips = lan_ips()
         return {'spettatori': [f'http://{ip}:{self.http_port}/' for ip in ips],
                 'locale': f'http://localhost:{self.http_port}/',
-                'admin': f'http://localhost:{self.http_port}/?admin={self.admin_key}'}
+                'admin': f'http://localhost:{self.http_port}/?admin={self.admin_key}',
+                'rete': f'http://localhost:{self.http_port}/rete?admin={self.admin_key}',
+                'speed': [f'http://{ip}:{self.http_port}' for ip in ips]}
 
 
 def main():

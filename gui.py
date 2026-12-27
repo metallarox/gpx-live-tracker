@@ -104,6 +104,10 @@ class App(tk.Tk):
         st.configure('Stop.TButton', background='#3a1820', foreground='#ffb3b3', font=(base[0], 12, 'bold'),
                      padding=(14, 9))
         st.map('Stop.TButton', background=[('active', '#52222d')])
+        st.configure('Dark.TNotebook', background=BG, borderwidth=0, tabmargins=(0, 0, 0, 0))
+        st.configure('Dark.TNotebook.Tab', background='#12233a', foreground=MUT, padding=(14, 6),
+                     font=(base[0], 10, 'bold'), borderwidth=0)
+        st.map('Dark.TNotebook.Tab', background=[('selected', CARD)], foreground=[('selected', ACC)])
         st.configure('Horizontal.TProgressbar', troughcolor=FIELD, background=ACC, bordercolor=LINE,
                      lightcolor=ACC, darkcolor=ACC)
 
@@ -282,9 +286,14 @@ class App(tk.Tk):
                                       style='Mut.TLabel')
         self.l_links_hint.grid(row=0, column=0, columnspan=3, sticky='w')
 
-        # ---- GPS
-        p = self.card(right, 'GPS')
-        p.pack(fill='both', expand=True, pady=(10, 0))
+        # ---- GPS / Rete Wi-Fi (schede)
+        self.nb = ttk.Notebook(right, style='Dark.TNotebook')
+        self.nb.pack(fill='both', expand=True, pady=(10, 0))
+        p = ttk.Frame(self.nb, style='Card.TFrame', padding=10)
+        self.nb.add(p, text='  GPS  ')
+        nf = ttk.Frame(self.nb, style='Card.TFrame', padding=10)
+        self.nb.add(nf, text='  Rete Wi-Fi  ')
+        self._build_net_tab(nf)
         p.columnconfigure((0, 1, 2, 3), weight=1)
         self.l_gpsstat = ttk.Label(p, text='GPS non avviato', style='Card.TLabel', wraplength=330)
         self.l_gpsstat.grid(row=0, column=0, columnspan=3, sticky='w')
@@ -465,6 +474,8 @@ class App(tk.Tk):
         self._show_links()
 
     def stop(self, ask_save=True):
+        if self.srv and self.srv.netmon:
+            self.last_netmon = self.srv.netmon
         n = self.srv.race.snapshot()['trail_n']
         if ask_save and n > 5 and messagebox.askyesno(
                 'Scia registrata', f'Ci sono {n} punti registrati. Vuoi salvarli come file GPX prima di fermare?'):
@@ -490,6 +501,270 @@ class App(tk.Tk):
         self._clear_links()
         self.l_links_hint = ttk.Label(self.links_frame, text='Server fermo.', style='Mut.TLabel')
         self.l_links_hint.grid(row=0, column=0, columnspan=3, sticky='w')
+
+    # ------------------------------------------------------------------ test rete Wi-Fi
+    NET_TARGETS = [('cloudflare', 'Internet (speed.cloudflare.com)'),
+                   ('locale', 'Un altro PC con GPX Live Tracker'), ('off', 'Nessuno: solo segnale Wi-Fi')]
+
+    def _build_net_tab(self, f):
+        self.last_netmon = None
+        f.columnconfigure((0, 1, 2, 3, 4), weight=1)
+        top = ttk.Frame(f, style='Card.TFrame')
+        top.grid(row=0, column=0, columnspan=5, sticky='ew')
+        top.columnconfigure(0, weight=1)
+        self.l_netstat = ttk.Label(top, text='Avvia il tracking, poi il test della rete.', style='Card.TLabel',
+                                   wraplength=430)
+        self.l_netstat.grid(row=0, column=0, sticky='w')
+        self.b_netmap = ttk.Button(top, text='Mappa della rete', command=self.open_net_map, state='disabled')
+        self.b_netmap.grid(row=0, column=1, padx=(6, 0))
+        self.b_net = ttk.Button(top, text='▶ Avvia test rete', command=self.toggle_net, state='disabled')
+        self.b_net.grid(row=0, column=2, padx=(6, 0))
+
+        cfg = ttk.Frame(f, style='Card.TFrame')
+        cfg.grid(row=1, column=0, columnspan=5, sticky='ew', pady=(8, 0))
+        ttk.Label(cfg, text='Speed test verso', style='Card.TLabel').grid(row=0, column=0, sticky='w')
+        tmap = dict(self.NET_TARGETS)
+        self.v_ntarget = tk.StringVar(value=tmap.get(self.cfg.get('net_target', 'cloudflare'), self.NET_TARGETS[0][1]))
+        self.cb_ntarget = ttk.Combobox(cfg, textvariable=self.v_ntarget, values=[t[1] for t in self.NET_TARGETS],
+                                       state='readonly', width=30)
+        self.cb_ntarget.grid(row=0, column=1, sticky='w', padx=(6, 0))
+        self.cb_ntarget.bind('<<ComboboxSelected>>', lambda e: self._net_cfg_state())
+        self.v_nurl = tk.StringVar(value=self.cfg.get('net_url', 'http://192.168.1.10:8080'))
+        self.e_nurl = ttk.Entry(cfg, textvariable=self.v_nurl, width=24)
+        self.e_nurl.grid(row=0, column=2, sticky='w', padx=(6, 0))
+        r2 = ttk.Frame(cfg, style='Card.TFrame')
+        r2.grid(row=1, column=0, columnspan=3, sticky='w', pady=(4, 0))
+        self.v_nint = tk.StringVar(value=str(self.cfg.get('net_interval', 60)))
+        self.v_ndur = tk.StringVar(value=str(self.cfg.get('net_secs', 3)))
+        self.v_nmax = tk.StringVar(value=str(self.cfg.get('net_maxmb', 10)))
+        self.net_inputs = [self.cb_ntarget, self.e_nurl]
+        for txt, var, w in (('ogni', self.v_nint, 5), ('s · durata', self.v_ndur, 4), ('s · massimo', self.v_nmax, 4)):
+            ttk.Label(r2, text=txt, style='Mut.TLabel').pack(side='left', padx=(0, 4))
+            e = ttk.Entry(r2, textvariable=var, width=w)
+            e.pack(side='left', padx=(0, 6))
+            e.bind('<KeyRelease>', lambda ev: self._net_cfg_state())
+            self.net_inputs.append(e)
+        ttk.Label(r2, text='MB per test', style='Mut.TLabel').pack(side='left')
+        self.l_nbudget = ttk.Label(cfg, text='', style='Mut.TLabel')
+        self.l_nbudget.grid(row=2, column=0, columnspan=3, sticky='w', pady=(2, 0))
+
+        self.net_vals = {}
+        for i, (k, lab) in enumerate((('dbm', 'Segnale'), ('quality', 'Qualità'), ('ping', 'Ping'),
+                                      ('down', 'Download'), ('up', 'Upload'))):
+            ttk.Label(f, text=lab.upper(), style='Mut.TLabel').grid(row=2, column=i, sticky='w', pady=(10, 0))
+            v = ttk.Label(f, text='--', style='Mid.TLabel')
+            v.grid(row=3, column=i, sticky='w')
+            self.net_vals[k] = v
+        self.l_netinfo = ttk.Label(f, text='', style='Mut.TLabel', wraplength=640)
+        self.l_netinfo.grid(row=4, column=0, columnspan=5, sticky='w', pady=(4, 4))
+        self.netc = tk.Canvas(f, bg=FIELD, highlightthickness=1, highlightbackground=LINE, height=130)
+        self.netc.grid(row=5, column=0, columnspan=5, sticky='nsew')
+        f.rowconfigure(5, weight=1)
+        bot = ttk.Frame(f, style='Card.TFrame')
+        bot.grid(row=6, column=0, columnspan=5, sticky='ew', pady=(6, 0))
+        self.b_ndt = ttk.Button(bot, text='⬇ CSV drive test', command=lambda: self.export_net('drivetest'),
+                                state='disabled')
+        self.b_ndt.pack(side='left')
+        self.b_ncsv = ttk.Button(bot, text='⬇ CSV Excel', command=lambda: self.export_net('csv'), state='disabled')
+        self.b_ncsv.pack(side='left', padx=(6, 0))
+        self.b_ngeo = ttk.Button(bot, text='⬇ GeoJSON', command=lambda: self.export_net('geojson'),
+                                 state='disabled')
+        self.b_ngeo.pack(side='left', padx=6)
+        self.l_nhint = ttk.Label(bot, text='', style='Mut.TLabel', wraplength=420)
+        self.l_nhint.pack(side='left', padx=6)
+        self._net_cfg_state()
+
+    def net_target(self):
+        return {v: k for k, v in self.NET_TARGETS}.get(self.v_ntarget.get(), 'cloudflare')
+
+    def _net_supported(self):
+        return sys.platform.startswith('linux') or bool(self.v_sim.get())
+
+    def _net_cfg_state(self):
+        t = self.net_target()
+        self.e_nurl.state(['!disabled'] if t == 'locale' and not self._net_running() else ['disabled'])
+        try:
+            per_h = 3600 / max(5.0, float(self.v_nint.get())) * float(self.v_nmax.get()) * 1.5
+        except ValueError:
+            per_h = None
+        if t == 'off':
+            self.l_nbudget.configure(text='Solo segnale Wi-Fi: nessun dato consumato.', foreground=MUT)
+        elif per_h is not None:
+            self.l_nbudget.configure(
+                text=f'Consumo massimo ≈ {per_h:.0f} MB/ora' + (' sul traffico dell\'AP (SIM dati!)'
+                                                               if t == 'cloudflare' else ' sulla rete locale'),
+                foreground=WARN if t == 'cloudflare' and per_h > 300 else MUT)
+        hint = {'cloudflare': 'Misura Wi-Fi + collegamento dell\'AP verso Internet.',
+                'locale': 'Misura solo il Wi-Fi: sull\'altro PC avvia GPX Live Tracker e scrivi qui il suo '
+                          'indirizzo (lo vedi tra i suoi link).',
+                'off': 'Registra solo segnale e scansione, ogni secondo.'}[t]
+        if not self._net_supported():
+            hint = 'Il test della rete per ora è disponibile solo su Linux (in simulazione funziona ovunque).'
+        self.l_nhint.configure(text=hint)
+
+    def _net_running(self):
+        return bool(self.srv and self.srv.netmon and self.srv.netmon.is_alive())
+
+    def toggle_net(self):
+        if not self.srv:
+            return
+        if self._net_running():
+            self.srv.stop_netmon()
+        else:
+            if not self._net_supported():
+                messagebox.showinfo('Test rete', 'Per ora il test della rete funziona solo su Linux.')
+                return
+            try:
+                interval, secs, maxmb = float(self.v_nint.get()), float(self.v_ndur.get()), float(self.v_nmax.get())
+            except ValueError:
+                messagebox.showerror('Test rete', 'Controlla intervallo, durata e MB massimi.')
+                return
+            t = self.net_target()
+            target = self.v_nurl.get().strip() if t == 'locale' else 'cloudflare'
+            self.cfg.update(net_target=t, net_url=self.v_nurl.get().strip(), net_interval=interval,
+                            net_secs=secs, net_maxmb=maxmb)
+            self._save_cfg()
+            self.srv.start_netmon(target=target, interval_s=max(10.0, interval), dl_secs=max(1.0, secs),
+                                  max_mb=max(1.0, maxmb), speed_on=t != 'off', sim=bool(self.v_sim.get()))
+            self.b_netmap.state(['!disabled'])
+        self.update_net()
+
+    def open_net_map(self):
+        if self.srv:
+            webbrowser.open(self.srv.urls()['rete'])
+
+    def export_net(self, kind):
+        nm = (self.srv.netmon if self.srv and self.srv.netmon else None) or self.last_netmon
+        if not nm:
+            return
+        ext = 'geojson' if kind == 'geojson' else 'csv'
+        name = (time.strftime('WIFI_%Y%m%d_%H%M%S.csv', time.localtime(nm.t_start)) if kind == 'drivetest'
+                else time.strftime('test_rete_%Y-%m-%d_%H%M.') + ext)
+        fn = filedialog.asksaveasfilename(title='Esporta il test della rete', defaultextension='.' + ext,
+                                          initialdir=nm.out_dir if os.path.isdir(nm.out_dir) else server.HERE,
+                                          initialfile=name,
+                                          filetypes=[('CSV', '*.csv')] if ext == 'csv' else [('GeoJSON', '*.geojson')])
+        if not fn:
+            return
+        try:
+            if kind == 'drivetest':
+                with open(fn, 'w', encoding='utf-8', newline='') as fh:
+                    fh.write(nm.drivetest_csv())
+            elif kind == 'csv':
+                with open(fn, 'w', encoding='utf-8-sig', newline='') as fh:
+                    fh.write(nm.csv_text())
+            else:
+                with open(fn, 'w', encoding='utf-8') as fh:
+                    fh.write(nm.geojson())
+            self.log(f'Test rete esportato in {fn}')
+        except OSError as e:
+            messagebox.showerror('Errore', str(e))
+
+    def update_net(self):
+        running = self._net_running()
+        nm = (self.srv.netmon if self.srv and self.srv.netmon else None) or self.last_netmon
+        self.b_net.configure(text='■ Ferma test rete' if running else '▶ Avvia test rete')
+        self.b_net.state(['!disabled'] if self.srv else ['disabled'])
+        if not self.srv:
+            self.b_netmap.state(['disabled'])
+        for w in self.net_inputs:
+            w.state(['disabled'] if running else ['!disabled'])
+        if not running:
+            self.cb_ntarget.state(['readonly'])
+            self._net_cfg_state()
+        has = bool(nm and nm.samples)
+        for b in (self.b_ndt, self.b_ncsv, self.b_ngeo):
+            b.state(['!disabled'] if has else ['disabled'])
+        if not nm:
+            self.l_netstat.configure(text='Avvia il tracking, poi il test della rete.' if not self.srv
+                                     else 'Pronto: premi "Avvia test rete" e muoviti con il PC.', foreground=MUT)
+            self.draw_net(None)
+            return
+        snap = nm.snapshot(len(nm.samples), len(nm.speeds))
+        lv, ls = snap['live'], snap['last_speed']
+        if running:
+            txt = ('● Speed test in corso…' if snap['testing'] else '● Misura in corso') + (' (simulata)' if nm.sim else '')
+            col = ACC if snap['testing'] else OK
+            if lv and not lv.get('connected'):
+                txt, col = '● Wi-Fi non letto: sei connesso? (servono iw o nmcli)', WARN
+        else:
+            txt, col = f'Test fermo · {snap["n_samples"]} campioni, {snap["n_speeds"]} speed test', MUT
+            if nm.saved_csv:
+                txt += f' · salvato in {os.path.basename(nm.saved_csv)}'
+        self.l_netstat.configure(text=txt, foreground=col)
+        dbm = lv.get('dbm') if lv else None
+        self.net_vals['dbm'].configure(text=f'{dbm} dBm' if dbm is not None else '--')
+        self.net_vals['quality'].configure(text=f'{lv["quality"]} %' if lv and lv.get('quality') is not None else '--')
+        ok = ls and not ls.get('error')
+        self.net_vals['ping'].configure(text=f'{ls["ping_ms"]:.0f} ms' if ok and ls['ping_ms'] is not None else '--')
+        self.net_vals['down'].configure(text=f'{ls["down_mbps"]:.1f} Mb/s' if ok and ls['down_mbps'] is not None else '--')
+        self.net_vals['up'].configure(text=f'{ls["up_mbps"]:.1f} Mb/s' if ok and ls['up_mbps'] is not None else '--')
+        info = []
+        if lv and lv.get('ssid'):
+            info.append(f'{lv["ssid"]}')
+        if lv and lv.get('bssid'):
+            info.append(f'AP {lv["bssid"]}' + (f' · canale {lv["chan"]}' if lv.get('chan') else ''))
+        if lv and lv.get('tx_mbps'):
+            info.append(f'collegamento {lv["tx_mbps"]:.0f} Mbit/s')
+        if snap.get('scan'):
+            info.append(f'{len(snap["scan"])} reti visibili')
+        d = snap['dist_m']
+        info.append(f'{snap["n_samples"]} campioni · {snap["n_speeds"]} test · '
+                    f'{(d / 1000):.2f} km · {snap["bytes_used"] / 1e6:.1f} MB usati')
+        if ls and ls.get('error'):
+            info.append(f'ultimo test: {ls["error"]}')
+        self.l_netinfo.configure(text='  ·  '.join(info))
+        self.draw_net(nm)
+
+    def draw_net(self, nm):
+        c = self.netc
+        c.delete('all')
+        W, H = max(c.winfo_width(), 200), max(c.winfo_height(), 100)
+        if not nm or not nm.samples:
+            c.create_text(W / 2, H / 2, text='Il grafico del segnale lungo il percorso compare qui', fill=MUT,
+                          font=self.f_base)
+            return
+        with nm.lock:
+            sm = list(nm.samples[-600:])
+            sp = [s for s in nm.speeds if s['t'] >= sm[0]['t']]
+        route = all(s.get('route_m') is not None for s in sm)
+        X0 = lambda s: s.get('route_m') if route else s.get('dist_m')
+        xs = [X0(s) for s in sm + sp if X0(s) is not None]
+        mn, mx = min(xs), max(xs)
+        if mx - mn < 50:
+            mx = mn + 50
+        L0, R0, T0, B0 = 46, 40, 14, 18
+        X = lambda v: L0 + (W - L0 - R0) * (v - mn) / (mx - mn)
+        Yd = lambda d: T0 + (H - T0 - B0) * (-30 - d) / 70
+        maxm = max([10] + [max(s.get('down_mbps') or 0, s.get('up_mbps') or 0) for s in sp])
+        Ym = lambda v: H - B0 - (H - T0 - B0) * v / maxm
+        for d in (-40, -60, -80, -100):
+            c.create_line(L0, Yd(d), W - R0, Yd(d), fill='#18283f')
+            c.create_text(L0 - 4, Yd(d), text=f'{d}', fill=MUT, anchor='e', font=self.f_small)
+        c.create_text(L0 - 4, 6, text='dBm', fill=MUT, anchor='e', font=self.f_small)
+        c.create_text(W - R0 + 4, 6, text='Mb/s', fill=MUT, anchor='w', font=self.f_small)
+        c.create_text(W - R0 + 4, Ym(maxm), text=f'{maxm:.0f}', fill=MUT, anchor='w', font=self.f_small)
+        for k in range(5):
+            v = mn + (mx - mn) * k / 4
+            c.create_text(X(v), H - 7, text=f'{v / 1000:.2f} km', fill=MUT, font=self.f_small)
+        for s in sp:
+            x = X(X0(s)) if X0(s) is not None else None
+            if x is None:
+                continue
+            if s.get('error'):
+                c.create_line(x, T0, x, H - B0, fill=ERR, width=3)
+                continue
+            c.create_rectangle(x - 6, Ym(s.get('down_mbps') or 0), x, H - B0, fill=OK, outline='')
+            c.create_rectangle(x, Ym(s.get('up_mbps') or 0), x + 6, H - B0, fill=ACC, outline='')
+
+        def col(d):
+            return OK if d >= -60 else '#d4e600' if d >= -67 else WARN if d >= -75 else '#ff8a3d' if d >= -82 else ERR
+        for a, b in zip(sm, sm[1:]):
+            if a.get('dbm') is None or b.get('dbm') is None or X0(a) is None or X0(b) is None:
+                continue
+            c.create_line(X(X0(a)), Yd(a['dbm']), X(X0(b)), Yd(b['dbm']), fill=col(b['dbm']), width=2)
+        c.create_text(L0 + 4, T0 - 6, text=('km del percorso' if route else 'km fatti nel test') +
+                      ' · linea = segnale · barre ↓ verde ↑ ciano', fill=MUT, anchor='w', font=self.f_small)
 
     # ------------------------------------------------------------------ pagina spettatori
     def layout_dialog(self):
@@ -775,6 +1050,7 @@ class App(tk.Tk):
             self.update_view(self.srv.race.snapshot(), self.srv.race.sky_snapshot())
         else:
             self.pill.configure(text='  FERMO  ', bg='#12233a', fg=MUT)
+        self.update_net()
         self.after(1000, self.tick)
 
     def update_view(self, st, sky):

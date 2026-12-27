@@ -1,6 +1,23 @@
 # Changelog - GPX Live Tracker
 *creato da Elia Parussini*
 
+## v1.5.0 - 2026-12-27
+- **Test della rete lungo il percorso** (scheda "Rete Wi-Fi", per ora solo Linux; in simulazione ovunque):
+  - segnale Wi-Fi ogni secondo: RSSI (dBm), qualità, velocità di collegamento, SSID, BSSID, canale
+    (`iw`, senza permessi di root; `nmcli` come riserva);
+  - **scansione** delle reti visibili (`nmcli`, ogni 10 s): le 6 più forti con canale, RSSI e sicurezza;
+  - **speed test dinamico** a intervalli: ping, jitter, perdita, download e upload, verso Internet
+    (speed.cloudflare.com) oppure verso un altro PC con GPX Live Tracker per misurare solo il Wi-Fi;
+    durata e MB massimi per test regolabili, con stima del consumo dati;
+  - **roaming** (cambio di BSSID), disconnessioni e riconnessioni registrati come eventi;
+  - ogni misura è legata a posizione GPS, metri percorsi nel test e, con un GPX, km del percorso.
+- **Mappa della rete** (`/rete`, con chiave): punti colorati per segnale, download, upload o ping,
+  popup con i dettagli, grafico lungo i km, reti visibili, riepilogo e dati consumati.
+- **File drive test** nello stesso formato dei CSV Nabla (`timestamp,source,lat,lon,…`,
+  `wifi_serving_*`, `wifi_n1…n6_*`, `speedtest_*`, `meta_wifi_event*`), salvato da solo in
+  `test_rete/WIFI_<data>_<ora>.csv` alla fine del test; inoltre CSV per Excel e GeoJSON.
+- Il server risponde a `/speed/down` e `/speed/up` per fare da riferimento agli speed test locali.
+
 ## v1.4.0 - 2026-12-27
 - **Pagina spettatori personalizzabile** dal programma ("Personalizza pagina spettatori…"):
   - posizione del pannello: **a destra, a sinistra o sotto** la mappa (sul telefono sempre sotto);

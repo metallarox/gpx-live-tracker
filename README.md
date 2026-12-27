@@ -69,6 +69,30 @@ un paio di secondi, senza ricaricarla. La scelta resta salvata per i prossimi av
 Le voci che hanno senso solo con un percorso (km mancanti, avanzamento, arrivo stimato, profilo)
 spariscono da sole in modalità libera.
 
+## Test della rete Wi-Fi lungo il percorso (Linux)
+Scheda **"Rete Wi-Fi"**: con il tracking avviato premi **"Avvia test rete"** e muoviti con il PC.
+Ogni secondo registra il segnale dell'AP a cui sei connesso (RSSI in dBm, qualità, velocità di
+collegamento, SSID, BSSID, canale) e ogni 10 s la **scansione** delle reti visibili. A intervalli fa uno
+**speed test** (ping, jitter, perdita, download, upload). Tutto è legato alla posizione GPS e al chilometro.
+
+- **Speed test verso Internet** (speed.cloudflare.com): misura Wi-Fi + collegamento dell'AP (es. 4G).
+  Attenzione ai dati: la finestra mostra il consumo massimo all'ora; riduci durata, MB per test
+  o allunga l'intervallo se l'AP ha una SIM a consumo.
+- **Speed test verso un altro PC**: su un secondo PC nella stessa rete avvia GPX Live Tracker e scrivi il suo
+  indirizzo (es. `http://192.168.1.10:8080`): misura solo il tratto Wi-Fi.
+- **Solo segnale**: nessun dato consumato.
+- **Roaming** tra AP, disconnessioni e riconnessioni diventano eventi.
+- Pulsante **"Mappa della rete"**: punti colorati per segnale/download/upload/ping, popup, grafico lungo i km.
+- Alla fine del test il **file drive test** viene salvato in `test_rete/WIFI_<data>_<ora>.csv`, nello stesso
+  formato dei CSV Nabla (una riga al secondo: `timestamp,source,lat,lon,gps_*,route_progress_m,test_dist_m,
+  wifi_serving_*,wifi_n1…n6_*,speedtest_*,meta_wifi_event*`). Ci sono anche CSV per Excel e GeoJSON.
+
+| Scheda Rete Wi-Fi | Mappa della rete |
+|---|---|
+| ![](screenshot/rete_finestra.png) | ![](screenshot/rete_mappa.png) |
+
+Su Linux serve `iw` (di solito già installato) o NetworkManager (`nmcli`); non servono permessi di root.
+
 ## Senza percorso (modalità libera)
 Spunta **"Senza percorso"**: niente GPX, i km si contano dalla scia GPS (media mobile sugli ultimi fix
 e filtro sulla velocità, così da fermi non salgono). La pagina mostra la scia che si allunga; non ci sono

@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Test rete · GPX Live Tracker</title>
+<link rel="icon" type="image/png" href="static/icona.png">
+<link rel="stylesheet" href="static/leaflet.css">
+<style>
+  :root{--bg:#060f1d;--card:#0b1729;--line:#18283f;--txt:#fff;--mut:#8ba0ba;--acc:#00e5ff;--lime:#7ff707;--warn:#ffc43d;--bad:#ff4d4d}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif}
+  body{display:flex;flex-direction:column}
+  header{display:flex;align-items:center;gap:16px;padding:8px 16px;border-bottom:1px solid var(--line)}
+  header img{height:42px;display:block}
+  #title{flex:1;font-size:clamp(17px,2.4vw,22px);font-weight:800;border-left:1px solid var(--line);padding-left:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pill{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;font-weight:800;font-size:13px;background:var(--card);border:1px solid var(--line);white-space:nowrap}
+  .pill .dot{width:9px;height:9px;border-radius:50%;background:var(--mut)}
+  .pill.on .dot{background:var(--lime);animation:blink 1.2s infinite}.pill.test .dot{background:var(--acc);animation:blink .5s infinite}
+  @keyframes blink{50%{opacity:.25}}
+  main{flex:1;display:flex;min-height:0}
+  #left{flex:1;display:flex;flex-direction:column;min-width:0}
+  #map{flex:1;min-height:280px;background:#0d1a2c}
+  #chartbox{height:200px;border-top:1px solid var(--line);padding:8px 12px;position:relative}
+  #chart{width:100%;height:100%;display:block}
+  #panel{width:370px;padding:14px;display:flex;flex-direction:column;gap:12px;overflow-y:auto;border-left:1px solid var(--line)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+  .card h3{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--acc)}
+  .row{display:flex;justify-content:space-between;gap:10px;font-size:14px;padding:2px 0}
+  .row span:first-child{color:var(--mut)}
+  .big{font-size:40px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.05}
+  .big small{font-size:15px;color:var(--mut);font-weight:600;margin-left:4px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}
+  .grid3 b{display:block;font-size:22px;font-variant-numeric:tabular-nums}.grid3 label{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:1px}
+  select,button,a.btn{font:inherit;font-size:13px;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:#12233a;color:var(--txt);cursor:pointer;text-decoration:none}
+  .btns{display:flex;gap:6px;flex-wrap:wrap}
+  .legend{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12px;color:var(--mut);margin-top:8px}
+  .legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+  .msg{font-size:13px;color:var(--mut)}
+  .warn{color:var(--warn)}
+  .leaflet-control-zoom a{background:var(--card)!important;color:var(--txt)!important;border-color:var(--line)!important}
+  .leaflet-control-attribution{background:rgba(6,15,29,.75)!important;color:var(--mut)!important}
+  .leaflet-control-attribution a{color:var(--acc)!important}
+  .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--card);color:var(--txt);border:1px solid var(--line)}
+  .leaflet-popup-content{font-size:13px;line-height:1.45;margin:10px 14px}
+  @media (max-width:860px){main{flex-direction:column}#left{flex:none}#map{height:45vh}#panel{width:auto;border-left:none;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<header>
+  <img src="static/logo_small.png" alt="GPX Live Tracker">
+  <div id="title">Test rete lungo il percorso</div>
+  <div id="pill" class="pill"><span class="dot"></span><span id="pilltxt">…</span></div>
+</header>
+<main>
+  <div id="left">
+    <div id="map"></div>
+    <div id="chartbox"><canvas id="chart"></canvas></div>
+  </div>
+  <section id="panel">
+    <div class="card">
+      <h3>Wi-Fi adesso</h3>
+      <div class="big" id="dbm">--<small>dBm</small></div>
+      <div class="row"><span>Qualità</span><span id="q">--</span></div>
+      <div class="row"><span>Rete (SSID)</span><span id="ssid">--</span></div>
+      <div class="row"><span>Access point (BSSID)</span><span id="bssid">--</span></div>
+      <div class="row"><span>Canale</span><span id="chan">--</span></div>
+      <div class="row"><span>Collegamento</span><span id="rate">--</span></div>
+      <div class="row"><span>Reti visibili</span><span id="nvis">--</span></div>
+      <div id="scan" class="msg" style="margin-top:6px"></div>
+    </div>
+    <div class="card">
+      <h3>Ultimo speed test <span id="lastago" class="msg"></span></h3>
+      <div class="grid3">
+        <div><label>Ping</label><b id="ping">--</b><span class="msg">ms</span></div>
+        <div><label>Download</label><b id="down">--</b><span class="msg">Mbit/s</span></div>
+        <div><label>Upload</label><b id="up">--</b><span class="msg">Mbit/s</span></div>
+      </div>
+      <div class="msg" id="target" style="margin-top:8px"></div>
+    </div>
+    <div class="card">
+      <h3>Riepilogo</h3>
+      <div class="row"><span>Campioni di segnale</span><span id="ns">0</span></div>
+      <div class="row"><span>Speed test fatti</span><span id="nv">0</span></div>
+      <div class="row"><span>Strada percorsa nel test</span><span id="dist">0 m</span></div>
+      <div class="row"><span>Segnale medio / minimo</span><span id="sigstat">--</span></div>
+      <div class="row"><span>Download medio / minimo</span><span id="dlstat">--</span></div>
+      <div class="row"><span>Dati usati dagli speed test</span><span id="mb">0 MB</span></div>
+    </div>
+    <div class="card">
+      <h3>Mappa</h3>
+      <div class="btns"><select id="colorby">
+        <option value="dbm">Colora per segnale Wi-Fi</option>
+        <option value="down">Colora per download</option>
+        <option value="up">Colora per upload</option>
+        <option value="ping">Colora per ping</option>
+      </select><button id="fit">Inquadra</button></div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div class="btns"><a class="btn" id="dt" href="#" style="border-color:var(--acc)">⬇ CSV drive test</a><a class="btn" id="csv" href="#">⬇ CSV (Excel)</a><a class="btn" id="geo" href="#">⬇ GeoJSON</a><a class="btn" href="./">Pagina spettatori</a></div>
+    <div class="msg" id="note"></div>
+    <div class="msg" style="margin-top:auto;text-align:right">creato da Elia Parussini · IV3HGA</div>
+  </section>
+</main>
+<script src="static/leaflet.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const KEY = new URLSearchParams(location.search).get('admin') || '';
+const SCALE = {
+  dbm:  {f: v => v, steps: [[-60, '#7ff707', '≥ −60 dBm'], [-67, '#d4e600', '−60…−67'], [-75, '#ffc43d', '−67…−75'], [-82, '#ff8a3d', '−75…−82'], [-999, '#ff4d4d', '< −82']], hi: true},
+  down: {f: v => v, steps: [[25, '#7ff707', '≥ 25 Mbit/s'], [10, '#d4e600', '10…25'], [5, '#ffc43d', '5…10'], [1, '#ff8a3d', '1…5'], [-1, '#ff4d4d', '< 1']], hi: true},
+  up:   {f: v => v, steps: [[10, '#7ff707', '≥ 10 Mbit/s'], [5, '#d4e600', '5…10'], [2, '#ffc43d', '2…5'], [0.5, '#ff8a3d', '0,5…2'], [-1, '#ff4d4d', '< 0,5']], hi: true},
+  ping: {f: v => v, steps: [[40, '#7ff707', '≤ 40 ms'], [70, '#d4e600', '40…70'], [120, '#ffc43d', '70…120'], [250, '#ff8a3d', '120…250'], [1e9, '#ff4d4d', '> 250']], hi: false},
+};
+const NONE = '#5d6f88';
+function colorFor(kind, v) {
+  if (v == null) return NONE;
+  const s = SCALE[kind];
+  for (const [th, c] of s.steps) if (s.hi ? v >= th : v <= th) return c;
+  return s.steps[s.steps.length - 1][1];
+}
+const fmt = (v, d = 1) => v == null ? '--' : Number(v).toFixed(d).replace('.', ',');
+const pad = n => String(n).padStart(2, '0');
+const hms = t => { const d = new Date(t * 1000); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+
+const map = L.map('map');
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, attribution: '&copy; OpenStreetMap'}).addTo(map);
+map.setView([45.95, 13.0], 12);
+const sigLayer = L.layerGroup().addTo(map), spdLayer = L.layerGroup().addTo(map);
+let trackLine = null, samples = [], speeds = [], data = null, fitted = false;
+
+async function loadTrack() {
+  try {
+    const t = await (await fetch('api/track')).json();
+    if (t.title) $('title').textContent = 'Test rete · ' + t.title;
+    if (t.points && t.points.length > 1) {
+      trackLine = L.polyline(t.points, {color: '#5d6f88', weight: 4, opacity: .7}).addTo(map);
+      map.fitBounds(trackLine.getBounds(), {padding: [20, 20], animate: false});
+    }
+  } catch (e) {}
+}
+
+function popupFor(s, isSpeed) {
+  const km = s.route_m != null ? `km ${fmt(s.route_m / 1000, 2)} del percorso · ` : '';
+  let h = `<b>${hms(s.t)}</b><br>${km}${fmt(s.dist_m / 1000, 2)} km nel test<br>`;
+  h += `Segnale <b>${s.dbm ?? '--'} dBm</b>` + (s.quality != null ? ` (${s.quality}%)` : '') + (s.ssid ? ` · ${s.ssid}` : '') + '<br>';
+  if (s.bssid) h += `AP ${s.bssid}` + (s.chan ? ` · canale ${s.chan}` : '') + '<br>';
+  if (isSpeed) h += s.error ? `<span class="warn">Speed test non riuscito: ${s.error}</span>`
+    : `Ping <b>${fmt(s.ping_ms)} ms</b> · jitter ${fmt(s.jitter_ms)} ms<br>↓ <b>${fmt(s.down_mbps)}</b> · ↑ <b>${fmt(s.up_mbps)}</b> Mbit/s`;
+  else if (s.tx_mbps) h += `Collegamento ${fmt(s.tx_mbps)} Mbit/s`;
+  return h;
+}
+
+function redrawMap() {
+  const kind = $('colorby').value;
+  sigLayer.clearLayers(); spdLayer.clearLayers();
+  const dim = kind !== 'dbm';
+  for (const s of samples) {
+    if (s.lat == null) continue;
+    L.circleMarker([s.lat, s.lon], {radius: 4, stroke: false, fillOpacity: dim ? .25 : .9, fillColor: colorFor('dbm', s.dbm)})
+      .bindPopup(() => popupFor(s, false)).addTo(sigLayer);
+  }
+  for (const s of speeds) {
+    if (s.lat == null) continue;
+    const v = kind === 'dbm' ? s.dbm : kind === 'down' ? s.down_mbps : kind === 'up' ? s.up_mbps : s.ping_ms;
+    L.circleMarker([s.lat, s.lon], {radius: 9, color: '#fff', weight: 2, fillOpacity: .95, fillColor: s.error ? '#ff4d4d' : colorFor(kind, v)})
+      .bindPopup(() => popupFor(s, true)).addTo(spdLayer);
+  }
+  $('legend').innerHTML = SCALE[kind].steps.map(([, c, l]) => `<span><i style="background:${c}"></i>${l}</span>`).join('')
+    + `<span><i style="background:${NONE}"></i>nessun dato</span>` + (kind === 'dbm' ? '' : '<span>· cerchi grandi = speed test</span>');
+}
+
+function drawChart() {
+  const cv = $('chart'), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext('2d'); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
+  g.font = '11px "Segoe UI",system-ui,sans-serif';
+  if (!samples.length) { g.fillStyle = '#8ba0ba'; g.fillText('Il grafico compare quando arrivano le prime misure', 10, H / 2); return; }
+  const useRoute = samples.every(s => s.route_m != null) && samples.length > 1;
+  const X0 = s => useRoute ? s.route_m : s.dist_m;
+  let xs = samples.map(X0).concat(speeds.map(X0)).filter(v => v != null);
+  let mn = Math.min(...xs), mx = Math.max(...xs);
+  if (mx - mn < 50) mx = mn + 50;
+  const L0 = 62, R0 = 46, T0 = 18, B0 = 22;
+  const X = v => L0 + (W - L0 - R0) * (v - mn) / (mx - mn);
+  const Yd = d => T0 + (H - T0 - B0) * (-30 - d) / 70;              // dBm da -30 a -100
+  const maxM = Math.max(10, ...speeds.map(s => Math.max(s.down_mbps || 0, s.up_mbps || 0)));
+  const Ym = v => H - B0 - (H - T0 - B0) * v / maxM;
+  g.strokeStyle = '#18283f'; g.fillStyle = '#8ba0ba'; g.lineWidth = 1;
+  for (const d of [-40, -60, -80, -100]) { const y = Yd(d); g.beginPath(); g.moveTo(L0, y); g.lineTo(W - R0, y); g.stroke(); g.textAlign = 'right'; g.fillText(d + ' dBm', L0 - 4, y + 4); }
+  g.textAlign = 'left';
+  for (let i = 0; i <= 4; i++) { const v = maxM * i / 4; g.fillText(fmt(v, 0), W - R0 + 6, Ym(v) + 4); }
+  g.fillText('Mbit/s', W - R0 + 4, T0 - 4);
+  g.textAlign = 'center';
+  for (let i = 0; i <= 5; i++) { const v = mn + (mx - mn) * i / 5; g.fillText(fmt(v / 1000, 2) + ' km', X(v), H - 6); }
+  // speed test: barre download (lime) e upload (ciano)
+  for (const s of speeds) {
+    const x = X(X0(s)); if (x == null || isNaN(x)) continue;
+    if (s.error) { g.fillStyle = '#ff4d4d'; g.fillRect(x - 2, T0, 4, H - T0 - B0); continue; }
+    g.fillStyle = 'rgba(127,247,7,.85)'; g.fillRect(x - 6, Ym(s.down_mbps || 0), 6, H - B0 - Ym(s.down_mbps || 0));
+    g.fillStyle = 'rgba(0,229,255,.85)'; g.fillRect(x, Ym(s.up_mbps || 0), 6, H - B0 - Ym(s.up_mbps || 0));
+  }
+  // segnale: linea con colore a tratti
+  g.lineWidth = 2.5;
+  for (let i = 1; i < samples.length; i++) {
+    const a = samples[i - 1], b = samples[i];
+    if (a.dbm == null || b.dbm == null) continue;
+    g.strokeStyle = colorFor('dbm', b.dbm); g.beginPath(); g.moveTo(X(X0(a)), Yd(a.dbm)); g.lineTo(X(X0(b)), Yd(b.dbm)); g.stroke();
+  }
+  g.textAlign = 'left'; g.fillStyle = '#8ba0ba';
+  g.fillText((useRoute ? 'km del percorso' : 'km fatti nel test') + ' · linea = segnale Wi-Fi · barre: ↓ download (verde) ↑ upload (ciano)', L0, 11);
+}
+
+function updatePanel() {
+  const d = data, lv = d.live || {};
+  $('pill').className = 'pill' + (d.testing ? ' test' : d.active ? ' on' : '');
+  $('pilltxt').textContent = d.testing ? 'Speed test…' : d.active ? (d.sim ? 'Misura (simulata)' : 'Misura in corso') : (samples.length ? 'Test fermo' : 'Test non avviato');
+  $('dbm').innerHTML = `${lv.dbm ?? '--'}<small>dBm</small>`; $('dbm').style.color = colorFor('dbm', lv.dbm);
+  $('q').textContent = lv.quality != null ? lv.quality + ' %' : '--';
+  $('ssid').textContent = lv.ssid || (lv.connected === false ? 'non connesso' : '--');
+  $('bssid').textContent = lv.bssid || '--'; $('chan').textContent = lv.chan || '--';
+  $('rate').textContent = lv.tx_mbps ? `${fmt(lv.tx_mbps)} Mbit/s` + (lv.rx_mbps ? ` · rx ${fmt(lv.rx_mbps)}` : '') : '--';
+  $('nvis').textContent = (d.scan || []).length || '--';
+  $('scan').innerHTML = (d.scan || []).map(a => `<div class="row" style="font-size:12px"><span>${a.in_use ? '● ' : ''}${(a.ssid || '(nascosta)').replace(/</g, '&lt;')} · ch ${a.chan ?? '?'}</span><span style="color:${colorFor('dbm', a.dbm)}">${a.dbm ?? '--'} dBm</span></div>`).join('');
+  const ls = d.last_speed;
+  $('ping').textContent = ls ? fmt(ls.ping_ms) : '--'; $('down').textContent = ls ? fmt(ls.down_mbps) : '--'; $('up').textContent = ls ? fmt(ls.up_mbps) : '--';
+  $('lastago').textContent = ls ? '· ' + hms(ls.t) : '';
+  $('target').textContent = d.sim ? 'Simulazione: valori finti legati al segnale' : d.target === 'cloudflare' ? 'Verso Internet (speed.cloudflare.com): misura Wi-Fi + collegamento dell\'AP'
+    : d.target ? `Verso ${d.target}: misura solo il tratto di rete locale` : '';
+  $('ns').textContent = samples.length; $('nv').textContent = speeds.length;
+  $('dist').textContent = d.dist_m >= 1000 ? fmt(d.dist_m / 1000, 2) + ' km' : Math.round(d.dist_m || 0) + ' m';
+  const db = samples.map(s => s.dbm).filter(v => v != null);
+  $('sigstat').textContent = db.length ? `${Math.round(db.reduce((a, b) => a + b, 0) / db.length)} / ${Math.min(...db)} dBm` : '--';
+  const dl = speeds.map(s => s.down_mbps).filter(v => v != null);
+  $('dlstat').textContent = dl.length ? `${fmt(dl.reduce((a, b) => a + b, 0) / dl.length)} / ${fmt(Math.min(...dl))} Mbit/s` : '--';
+  $('mb').textContent = fmt((d.bytes_used || 0) / 1e6, 1) + ' MB';
+  const nogps = samples.length && !samples.some(s => s.lat != null);
+  $('note').innerHTML = !d.active && !samples.length ? 'Avvia il test dalla finestra del programma (scheda <b>Rete Wi-Fi</b>).'
+    : nogps ? '<span class="warn">Le misure arrivano ma il GPS non ha ancora il fix: senza posizione non compaiono sulla mappa.</span>' : '';
+}
+
+async function poll() {
+  if (!KEY) { $('note').textContent = 'Apri questa pagina dal link nella finestra del programma (serve la chiave).'; return; }
+  try {
+    const r = await fetch(`api/rete?admin=${encodeURIComponent(KEY)}&s=${samples.length}&v=${speeds.length}`, {cache: 'no-store'});
+    if (r.status === 403) { $('note').textContent = 'Chiave non valida.'; return; }
+    data = await r.json();
+    if ((data.n_samples ?? 0) < samples.length) { samples = []; speeds = []; }   // nuovo test
+    if (data.samples_from === samples.length) samples = samples.concat(data.samples);
+    if (data.speeds_from === speeds.length) speeds = speeds.concat(data.speeds);
+    if (!fitted && !trackLine) {
+      const pts = samples.filter(s => s.lat != null);
+      if (pts.length > 1) { map.fitBounds(L.latLngBounds(pts.map(s => [s.lat, s.lon])), {padding: [30, 30], animate: false}); fitted = true; }
+      else if (pts.length) map.setView([pts[0].lat, pts[0].lon], 16);
+    }
+    updatePanel(); redrawMap(); drawChart();
+  } catch (e) { $('pilltxt').textContent = 'Connessione persa'; }
+}
+
+$('colorby').onchange = redrawMap;
+$('fit').onclick = () => {
+  const pts = samples.filter(s => s.lat != null).map(s => [s.lat, s.lon]);
+  if (pts.length > 1) map.fitBounds(L.latLngBounds(pts), {padding: [30, 30]});
+  else if (trackLine) map.fitBounds(trackLine.getBounds(), {padding: [20, 20]});
+};
+$('csv').href = 'rete.csv?admin=' + encodeURIComponent(KEY);
+$('dt').href = 'rete_drivetest.csv?admin=' + encodeURIComponent(KEY);
+$('geo').href = 'rete.geojson?admin=' + encodeURIComponent(KEY);
+window.addEventListener('resize', drawChart);
+new ResizeObserver(() => map.invalidateSize()).observe($('map'));
+loadTrack().then(() => { poll(); setInterval(poll, 3000); });
+</script>
+</body>
+</html>
