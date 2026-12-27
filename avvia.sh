@@ -1,0 +1,9 @@
+#!/bin/bash
+# GPX Live Tracker - creato da Elia Parussini
+cd "$(dirname "$(readlink -f "$0")")"
+if ! python3 -c "import tkinter, serial" 2>/dev/null; then
+  echo "Installo i pacchetti necessari (python3-tk, python3-serial)..."
+  sudo apt install -y python3-tk python3-serial
+fi
+if [ "$1" = "--cli" ]; then shift; exec python3 server.py --gpx "FurlRun_2027.gpx" "$@"; fi
+exec python3 gui.py

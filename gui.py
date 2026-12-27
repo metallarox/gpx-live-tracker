@@ -1,0 +1,637 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+GPX Live Tracker - interfaccia grafica
+creato da Elia Parussini
+
+Avvia:  python3 gui.py
+"""
+import json
+import os
+import queue
+import sys
+import time
+import webbrowser
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+
+import server
+
+CFG_FILE = os.path.join(server.HERE, 'impostazioni_gui.json')
+AUTO = 'Automatico (cerca il GPS da solo)'
+BAUDS = ['Automatico', '4800', '9600', '38400', '115200']
+
+# palette dal logo (IV3HGA): blu notte, ciano, verde lime, bianco
+BG, CARD, LINE, TXT, MUT, ACC, OK, WARN, ERR, LINK = (
+    '#060f1d', '#0b1729', '#18283f', '#ffffff', '#8ba0ba', '#00e5ff', '#7ff707', '#ffc43d', '#ff5c5c', '#00e5ff')
+FIELD = '#081222'
+SYS_COL = {'GPS': '#00e5ff', 'GLONASS': '#b18cff', 'Galileo': '#7ff707', 'BeiDou': '#ffc43d',
+           'QZSS': '#ff8fab', 'GNSS': '#8ba0ba'}
+EST_MODES = [('media', 'Continua alla velocità media misurata'), ('fissa', 'Continua a velocità fissa'),
+             ('off', 'Non stimare')]
+
+
+def fmt_hms(s):
+    s = max(0, int(s))
+    return f'{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}'
+
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title(f'GPX Live Tracker {server.__version__}')
+        self.geometry('1140x860')
+        try:
+            self._icon = tk.PhotoImage(file=os.path.join(server.RES, 'static', 'icona.png'))
+            self.iconphoto(True, self._icon)
+        except tk.TclError:
+            pass
+        self.minsize(980, 680)
+        self.configure(bg=BG)
+        self.srv = None
+        self.logq = queue.Queue()
+        self.ports = []
+        self.cfg = self._load_cfg()
+        self._style()
+        self._build()
+        self.refresh_ports()
+        self._apply_free()
+        self.protocol('WM_DELETE_WINDOW', self.on_close)
+        self.after(500, self.tick)
+        self.log('Pronto. Scegli il GPS e premi "Avvia".')
+
+    # ------------------------------------------------------------------ stile
+    def _style(self):
+        st = ttk.Style(self)
+        st.theme_use('clam')
+        base = ('Segoe UI', 10) if sys.platform == 'win32' else ('DejaVu Sans', 10)
+        self.f_base = base
+        self.f_big = (base[0], 22, 'bold')
+        self.f_mid = (base[0], 13, 'bold')
+        self.f_small = (base[0], 9)
+        st.configure('.', background=BG, foreground=TXT, fieldbackground=CARD, font=base,
+                     bordercolor=LINE, lightcolor=LINE, darkcolor=LINE)
+        st.configure('Card.TLabelframe', background=CARD, bordercolor=LINE, relief='solid')
+        st.configure('Card.TLabelframe.Label', background=CARD, foreground=ACC, font=(base[0], 10, 'bold'))
+        st.configure('Card.TFrame', background=CARD)
+        st.configure('Card.TLabel', background=CARD, foreground=TXT)
+        st.configure('Mut.TLabel', background=CARD, foreground=MUT, font=self.f_small)
+        st.configure('Big.TLabel', background=CARD, foreground=TXT, font=self.f_big)
+        st.configure('Mid.TLabel', background=CARD, foreground=TXT, font=self.f_mid)
+        st.configure('Card.TCheckbutton', background=CARD, foreground=TXT)
+        st.map('Card.TCheckbutton', background=[('active', CARD)])
+        st.configure('TEntry', fieldbackground=FIELD, foreground=TXT, insertcolor=TXT)
+        st.configure('TSpinbox', fieldbackground=FIELD, foreground=TXT, arrowcolor=TXT)
+        st.configure('TCombobox', fieldbackground=FIELD, foreground=TXT, arrowcolor=TXT)
+        st.map('TCombobox', fieldbackground=[('readonly', FIELD)], foreground=[('readonly', TXT)],
+               selectbackground=[('readonly', FIELD)], selectforeground=[('readonly', TXT)])
+        self.option_add('*TCombobox*Listbox.background', CARD)
+        self.option_add('*TCombobox*Listbox.foreground', TXT)
+        self.option_add('*TCombobox*Listbox.selectBackground', ACC)
+        st.configure('TButton', background='#12233a', foreground=TXT, padding=(8, 4), borderwidth=1, width=-6)
+        st.map('TButton', background=[('active', '#1a3352'), ('disabled', '#0a1626')],
+               foreground=[('disabled', '#3e5068')])
+        st.configure('Go.TButton', background=ACC, foreground='#04202a', font=(base[0], 12, 'bold'), padding=(14, 9))
+        st.map('Go.TButton', background=[('active', '#66f0ff')])
+        st.configure('Stop.TButton', background='#3a1820', foreground='#ffb3b3', font=(base[0], 12, 'bold'),
+                     padding=(14, 9))
+        st.map('Stop.TButton', background=[('active', '#52222d')])
+        st.configure('Horizontal.TProgressbar', troughcolor=FIELD, background=ACC, bordercolor=LINE,
+                     lightcolor=ACC, darkcolor=ACC)
+
+    def card(self, parent, text):
+        return ttk.Labelframe(parent, text='  ' + text + '  ', style='Card.TLabelframe', padding=10)
+
+    # ------------------------------------------------------------------ layout
+    def _build(self):
+        head = tk.Frame(self, bg=BG)
+        head.pack(fill='x', padx=14, pady=(10, 4))
+        try:
+            self._logo = tk.PhotoImage(file=os.path.join(server.RES, 'static', 'logo_gui.png'))
+            tk.Label(head, image=self._logo, bg=BG).pack(side='left')
+        except tk.TclError:
+            tk.Label(head, text='GPX Live Tracker', bg=BG, fg=TXT, font=(self.f_base[0], 17, 'bold')).pack(side='left')
+        self.pill = tk.Label(head, text='  FERMO  ', bg='#12233a', fg=MUT, font=(self.f_base[0], 10, 'bold'),
+                             padx=10, pady=3)
+        self.pill.pack(side='right')
+
+        body = tk.Frame(self, bg=BG)
+        body.pack(fill='both', expand=True, padx=14, pady=4)
+        body.columnconfigure(0, weight=0, minsize=400)
+        body.columnconfigure(1, weight=1)
+        body.rowconfigure(0, weight=1)
+
+        left = tk.Frame(body, bg=BG)
+        left.grid(row=0, column=0, sticky='nsew', padx=(0, 10))
+        right = tk.Frame(body, bg=BG)
+        right.grid(row=0, column=1, sticky='nsew')
+
+        # ---- impostazioni
+        c = self.card(left, 'Impostazioni')
+        c.pack(fill='x')
+        c.columnconfigure(1, weight=1)
+        r = 0
+        ttk.Label(c, text='Percorso GPX', style='Card.TLabel').grid(row=r, column=0, sticky='w', pady=3)
+        self.v_gpx = tk.StringVar(value=self.cfg.get('gpx', self._default_gpx()))
+        f = ttk.Frame(c, style='Card.TFrame')
+        f.grid(row=r, column=1, sticky='ew', pady=3)
+        f.columnconfigure(0, weight=1)
+        self.e_gpx = ttk.Entry(f, textvariable=self.v_gpx, width=24)
+        self.e_gpx.grid(row=0, column=0, sticky='ew')
+        self.b_gpx = ttk.Button(f, text='Sfoglia…', width=8, command=self.pick_gpx)
+        self.b_gpx.grid(row=0, column=1, padx=(6, 0))
+        r += 1
+        self.l_gpxinfo = ttk.Label(c, text='', style='Mut.TLabel')
+        self.l_gpxinfo.grid(row=r, column=1, sticky='w')
+        r += 1
+        self.v_free = tk.BooleanVar(value=self.cfg.get('free', False))
+        self.ck_free = ttk.Checkbutton(c, text='Senza percorso (conta i km dalla scia GPS)',
+                                       variable=self.v_free, style='Card.TCheckbutton',
+                                       command=self._apply_free)
+        self.ck_free.grid(row=r, column=0, columnspan=2, sticky='w', pady=(0, 4))
+        r += 1
+        ttk.Label(c, text='Titolo pagina', style='Card.TLabel').grid(row=r, column=0, sticky='w', pady=3)
+        self.v_title = tk.StringVar(value=self.cfg.get('title', ''))
+        self.e_title = ttk.Entry(c, textvariable=self.v_title)
+        self.e_title.grid(row=r, column=1, sticky='ew', pady=3)
+        r += 1
+        ttk.Label(c, text='GPS (porta USB)', style='Card.TLabel').grid(row=r, column=0, sticky='w', pady=3)
+        f = ttk.Frame(c, style='Card.TFrame')
+        f.grid(row=r, column=1, sticky='ew', pady=3)
+        f.columnconfigure(0, weight=1)
+        self.v_port = tk.StringVar()
+        self.cb_port = ttk.Combobox(f, textvariable=self.v_port, state='readonly')
+        self.cb_port.grid(row=0, column=0, sticky='ew')
+        self.b_ref = ttk.Button(f, text='⟳', width=3, command=self.refresh_ports)
+        self.b_ref.grid(row=0, column=1, padx=(6, 0))
+        r += 1
+        ttk.Label(c, text='Velocità (baud)', style='Card.TLabel').grid(row=r, column=0, sticky='w', pady=3)
+        self.v_baud = tk.StringVar(value=self.cfg.get('baud', 'Automatico'))
+        self.cb_baud = ttk.Combobox(c, textvariable=self.v_baud, values=BAUDS, state='readonly', width=12)
+        self.cb_baud.grid(row=r, column=1, sticky='w', pady=3)
+        r += 1
+        ttk.Label(c, text='Porta pagina web', style='Card.TLabel').grid(row=r, column=0, sticky='w', pady=3)
+        self.v_http = tk.StringVar(value=str(self.cfg.get('http', 8080)))
+        self.sp_http = ttk.Spinbox(c, from_=1024, to=65535, textvariable=self.v_http, width=8)
+        self.sp_http.grid(row=r, column=1, sticky='w', pady=3)
+        r += 1
+        ttk.Label(c, text='Se il GPS si perde', style='Card.TLabel').grid(row=r, column=0, sticky='w', pady=3)
+        self.v_est = tk.StringVar(value=dict(EST_MODES).get(self.cfg.get('est_mode', 'media'), EST_MODES[0][1]))
+        self.cb_est = ttk.Combobox(c, textvariable=self.v_est, values=[m[1] for m in EST_MODES], state='readonly')
+        self.cb_est.grid(row=r, column=1, sticky='ew', pady=3)
+        r += 1
+        f = ttk.Frame(c, style='Card.TFrame')
+        f.grid(row=r, column=1, sticky='w')
+        ttk.Label(f, text='velocità fissa / di riserva', style='Mut.TLabel').pack(side='left')
+        self.v_estk = tk.StringVar(value=str(self.cfg.get('est_kmh', 10)))
+        self.e_estk = ttk.Entry(f, textvariable=self.v_estk, width=5)
+        self.e_estk.pack(side='left', padx=4)
+        ttk.Label(f, text='km/h · dopo', style='Mut.TLabel').pack(side='left')
+        self.v_esta = tk.StringVar(value=str(self.cfg.get('est_after', 15)))
+        self.e_esta = ttk.Entry(f, textvariable=self.v_esta, width=4)
+        self.e_esta.pack(side='left', padx=4)
+        ttk.Label(f, text='s senza fix', style='Mut.TLabel').pack(side='left')
+        r += 1
+        self.v_astart = tk.BooleanVar(value=self.cfg.get('auto_start', False))
+        self.v_afinish = tk.BooleanVar(value=self.cfg.get('auto_finish', True))
+        self.ck1 = ttk.Checkbutton(c, text='Cronometro parte da solo (30 m dalla partenza)',
+                                   variable=self.v_astart, style='Card.TCheckbutton')
+        self.ck1.grid(row=r, column=0, columnspan=2, sticky='w', pady=(6, 0))
+        r += 1
+        self.ck2 = ttk.Checkbutton(c, text='Cronometro si ferma da solo all\'arrivo',
+                                   variable=self.v_afinish, style='Card.TCheckbutton')
+        self.ck2.grid(row=r, column=0, columnspan=2, sticky='w')
+        r += 1
+        f = ttk.Frame(c, style='Card.TFrame')
+        f.grid(row=r, column=0, columnspan=2, sticky='w')
+        self.v_sim = tk.BooleanVar(value=False)
+        self.ck3 = ttk.Checkbutton(f, text='Simulazione senza GPS a', variable=self.v_sim,
+                                   style='Card.TCheckbutton')
+        self.ck3.pack(side='left')
+        self.v_simk = tk.StringVar(value=str(self.cfg.get('sim_kmh', 300)))
+        self.e_sim = ttk.Entry(f, textvariable=self.v_simk, width=6)
+        self.e_sim.pack(side='left', padx=4)
+        ttk.Label(f, text='km/h', style='Card.TLabel').pack(side='left')
+        r += 1
+        self.b_go = ttk.Button(c, text='▶  Avvia', style='Go.TButton', command=self.toggle)
+        self.b_go.grid(row=r, column=0, columnspan=2, sticky='ew', pady=(12, 0))
+        self.inputs = [self.ck_free, self.e_gpx, self.b_gpx, self.e_title, self.cb_port, self.b_ref, self.cb_baud,
+                       self.sp_http, self.ck1, self.ck2, self.ck3, self.e_sim, self.cb_est, self.e_estk,
+                       self.e_esta]
+
+        # ---- gara
+        g = self.card(left, 'Gara')
+        g.pack(fill='both', expand=True, pady=(10, 0))
+        g.columnconfigure((0, 1), weight=1)
+        self.l_phase = ttk.Label(g, text='—', style='Mut.TLabel')
+        self.l_phase.grid(row=0, column=0, columnspan=2, sticky='w')
+        self.l_elapsed = ttk.Label(g, text='00:00:00', style='Big.TLabel')
+        self.l_elapsed.grid(row=1, column=0, columnspan=2, sticky='w')
+        self.l_done = ttk.Label(g, text='Percorsi  --', style='Mid.TLabel')
+        self.l_done.grid(row=2, column=0, sticky='w')
+        self.l_left = ttk.Label(g, text='Mancano  --', style='Mid.TLabel')
+        self.l_left.grid(row=2, column=1, sticky='w')
+        self.pb = ttk.Progressbar(g, maximum=100, style='Horizontal.TProgressbar')
+        self.pb.grid(row=3, column=0, columnspan=2, sticky='ew', pady=6)
+        self.l_extra = ttk.Label(g, text='', style='Mut.TLabel')
+        self.l_extra.grid(row=4, column=0, columnspan=2, sticky='w')
+        bf = ttk.Frame(g, style='Card.TFrame')
+        bf.grid(row=5, column=0, columnspan=2, sticky='ew', pady=(8, 0))
+        self.race_btns = []
+        for txt, act in (('▶ Partenza ora', 'start'), ('🏁 Arrivo ora', 'finish'),
+                         ('↺ Annulla arrivo', 'resume'), ('✕ Azzera', 'reset')):
+            b = ttk.Button(bf, text=txt, command=lambda a=act: self.race_action(a), state='disabled')
+            b.pack(side='left', padx=(0, 5))
+            self.race_btns.append(b)
+        self.b_save = ttk.Button(g, text='💾 Salva la scia registrata (GPX)…', command=self.save_trail,
+                                 state='disabled')
+        self.b_save.grid(row=6, column=0, columnspan=2, sticky='w', pady=(8, 0))
+        self.race_btns.append(self.b_save)
+        self.l_trail = ttk.Label(g, text='', style='Mut.TLabel')
+        self.l_trail.grid(row=7, column=0, columnspan=2, sticky='w')
+
+        # ---- pagine web
+        w = self.card(right, 'Pagine web')
+        w.pack(fill='x')
+        w.columnconfigure(1, weight=1)
+        self.links_frame = w
+        self.l_links_hint = ttk.Label(w, text='Premi "Avvia": qui compariranno i link alle pagine.',
+                                      style='Mut.TLabel')
+        self.l_links_hint.grid(row=0, column=0, columnspan=3, sticky='w')
+
+        # ---- GPS
+        p = self.card(right, 'GPS')
+        p.pack(fill='both', expand=True, pady=(10, 0))
+        p.columnconfigure((0, 1, 2, 3), weight=1)
+        self.l_gpsstat = ttk.Label(p, text='GPS non avviato', style='Card.TLabel', wraplength=330)
+        self.l_gpsstat.grid(row=0, column=0, columnspan=3, sticky='w')
+        self.b_drop = ttk.Button(p, text='Simula perdita segnale', command=self.toggle_dropout)
+        self.b_drop.grid(row=0, column=3, sticky='e')
+        self.b_drop.grid_remove()
+        self.st_vals = {}
+        for i, (k, lab) in enumerate((('used', 'Satelliti in uso'), ('view', 'Visibili'),
+                                      ('hdop', 'HDOP'), ('speed', 'Velocità'))):
+            ttk.Label(p, text=lab.upper(), style='Mut.TLabel').grid(row=1, column=i, sticky='w', pady=(8, 0))
+            v = ttk.Label(p, text='--', style='Big.TLabel')
+            v.grid(row=2, column=i, sticky='w')
+            self.st_vals[k] = v
+        self.l_pos = ttk.Label(p, text='Posizione: --', style='Mut.TLabel')
+        self.l_pos.grid(row=3, column=0, columnspan=4, sticky='w', pady=(4, 6))
+        self.sky = tk.Canvas(p, bg=FIELD, highlightthickness=1, highlightbackground=LINE, height=170)
+        self.sky.grid(row=4, column=0, columnspan=4, sticky='nsew')
+        p.rowconfigure(4, weight=1)
+
+        # ---- log
+        lg = self.card(right, 'Registro')
+        lg.pack(fill='x', pady=(10, 0))
+        self.t_log = tk.Text(lg, height=5, bg=FIELD, fg=MUT, insertbackground=TXT, relief='flat',
+                             font=('DejaVu Sans Mono', 9) if sys.platform != 'win32' else ('Consolas', 9),
+                             wrap='word', state='disabled')
+        self.t_log.pack(fill='x')
+
+        foot = tk.Frame(self, bg=BG)
+        foot.pack(fill='x', padx=14, pady=(2, 8))
+        tk.Label(foot, text=f'GPX Live Tracker v{server.__version__}  ·  creato da Elia Parussini · IV3HGA', bg=BG, fg=MUT, font=self.f_small).pack(side='right')
+
+    # ------------------------------------------------------------------ config
+    def _default_gpx(self):
+        for d in dict.fromkeys((server.HERE, server.RES)):
+            try:
+                for n in sorted(os.listdir(d)):
+                    if n.lower().endswith('.gpx') and n != 'esempio.gpx' and not n.startswith('scia_'):
+                        return os.path.join(d, n)
+            except OSError:
+                pass
+        return os.path.join(server.RES, 'esempio.gpx')
+
+    def _load_cfg(self):
+        try:
+            with open(CFG_FILE, encoding='utf-8') as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def _save_cfg(self):
+        self.cfg.update(free=self.v_free.get(), gpx=self.v_gpx.get(), title=self.v_title.get(), port=self.selected_port() or 'auto',
+                        baud=self.v_baud.get(), http=int(self.v_http.get()), auto_start=self.v_astart.get(),
+                        auto_finish=self.v_afinish.get(), sim_kmh=self.v_simk.get(),
+                        est_mode=self.est_mode(), est_kmh=self.v_estk.get(), est_after=self.v_esta.get())
+        try:
+            with open(CFG_FILE, 'w', encoding='utf-8') as f:
+                json.dump(self.cfg, f, indent=1)
+        except OSError:
+            pass
+
+    # ------------------------------------------------------------------ azioni
+    def log(self, msg):
+        self.logq.put(time.strftime('%H:%M:%S  ') + str(msg))
+
+    def pick_gpx(self):
+        fn = filedialog.askopenfilename(title='Scegli il percorso', initialdir=server.HERE,
+                                        filetypes=[('Tracce GPX', '*.gpx'), ('Tutti i file', '*')])
+        if fn:
+            self.v_gpx.set(fn)
+            self._load_gpx_info()
+
+    def _apply_free(self):
+        free = self.v_free.get()
+        for w in (self.e_gpx, self.b_gpx):
+            w.state(['disabled'] if free or self.srv else ['!disabled'])
+        self._load_gpx_info()
+
+    def _load_gpx_info(self):
+        if self.v_free.get():
+            self.l_gpxinfo.configure(text='Modalità libera: niente km mancanti né arrivo stimato', foreground=WARN)
+            return
+        try:
+            t = server.Track(self.v_gpx.get())
+            self.l_gpxinfo.configure(text=f'{t.name or "senza nome"} · {t.total / 1000:.2f} km · '
+                                          f'{len(t.pts)} punti' + (' · con quote' if t.has_ele else ''),
+                                     foreground=MUT)
+        except Exception as e:
+            self.l_gpxinfo.configure(text=f'GPX non valido: {e}', foreground=ERR)
+
+    def refresh_ports(self):
+        self.ports = server.list_serial_ports()
+        values = [AUTO] + [f'{d}   —   {desc}' + ('   ★ GPS' if gps else '') for d, desc, gps in self.ports]
+        prev = self.selected_port() if self.v_port.get() else self.cfg.get('port', 'auto')
+        self.cb_port.configure(values=values)
+        idx = 0
+        for i, (d, _, _) in enumerate(self.ports):
+            if d == prev:
+                idx = i + 1
+        if idx == 0 and prev in (None, 'auto') and self.v_port.get() == '':
+            # primo avvio: se c'è un GPS riconosciuto lo propone
+            for i, (d, _, gps) in enumerate(self.ports):
+                if gps:
+                    idx = i + 1
+                    break
+        self.cb_port.current(idx)
+        if not self.srv:
+            n = len(self.ports)
+            self.log(f'Porte USB seriali trovate: {n}' + ('' if n else ' (collega il GPS e premi ⟳)'))
+
+    def selected_port(self):
+        i = self.cb_port.current()
+        if i <= 0 or i > len(self.ports):
+            return None
+        return self.ports[i - 1][0]
+
+    def toggle(self):
+        if self.srv:
+            self.stop()
+        else:
+            self.start()
+
+    def start(self):
+        try:
+            http = int(self.v_http.get())
+            sim = float(self.v_simk.get().replace(',', '.')) if self.v_sim.get() else None
+            est_kmh = float(self.v_estk.get().replace(',', '.'))
+            est_after = float(self.v_esta.get().replace(',', '.'))
+        except ValueError:
+            messagebox.showerror('Errore', 'Controlla i numeri: porta web, velocità di simulazione o di stima.')
+            return
+        baud = None if self.v_baud.get() == 'Automatico' else int(self.v_baud.get())
+        port = self.selected_port() or 'auto'
+        try:
+            self.srv = server.TrackerServer(None if self.v_free.get() else self.v_gpx.get(), port, baud, http,
+                                            self.v_title.get().strip() or None,
+                                            self.cfg.get('admin_key'), self.v_astart.get(),
+                                            self.v_afinish.get(), sim, log=self.log,
+                                            est_mode=self.est_mode(), est_kmh=est_kmh, est_after=est_after)
+        except OSError as e:
+            self.srv = None
+            hint = '\n\nLa porta è già usata: chiudi l\'altro programma o cambia "Porta pagina web".' \
+                if getattr(e, 'errno', None) in (98, 10048, 48) else ''
+            messagebox.showerror('Impossibile avviare', f'{e}{hint}')
+            return
+        except Exception as e:
+            self.srv = None
+            messagebox.showerror('Impossibile avviare', str(e))
+            return
+        self.cfg['admin_key'] = self.srv.admin_key  # stessa chiave anche ai prossimi avvii
+        self._save_cfg()
+        self.srv.start()
+        self.log(f'Avviato "{self.srv.title}" ('
+                 + (f'{self.srv.track.total / 1000:.2f} km' if self.srv.track else 'senza percorso') + ') - '
+                 + ('SIMULAZIONE' if sim else f'GPS: {port}'))
+        for x in self.inputs:
+            x.state(['disabled'])
+        for b in self.race_btns:
+            b.state(['!disabled'])
+        self.b_go.configure(text='■  Ferma', style='Stop.TButton')
+        if sim is not None:
+            self.b_drop.configure(text='Simula perdita segnale')
+            self.b_drop.grid()
+        self._show_links()
+
+    def stop(self, ask_save=True):
+        n = self.srv.race.snapshot()['trail_n']
+        if ask_save and n > 5 and messagebox.askyesno(
+                'Scia registrata', f'Ci sono {n} punti registrati. Vuoi salvarli come file GPX prima di fermare?'):
+            self.save_trail()
+        try:
+            self.srv.stop()
+        except Exception as e:
+            self.log(f'Errore in chiusura: {e}')
+        self.srv = None
+        self.log('Fermato.')
+        for x in self.inputs:
+            x.state(['!disabled'])
+        self.cb_port.state(['readonly'])
+        self.cb_baud.state(['readonly'])
+        self.cb_est.state(['readonly'])
+        self._apply_free()
+        self.l_trail.configure(text='')
+        for b in self.race_btns:
+            b.state(['disabled'])
+        self.b_go.configure(text='▶  Avvia', style='Go.TButton')
+        self.b_drop.grid_remove()
+        self._clear_links()
+        self.l_links_hint = ttk.Label(self.links_frame, text='Server fermo.', style='Mut.TLabel')
+        self.l_links_hint.grid(row=0, column=0, columnspan=3, sticky='w')
+
+    def est_mode(self):
+        return {v: k for k, v in EST_MODES}.get(self.v_est.get(), 'media')
+
+    def toggle_dropout(self):
+        if self.srv and isinstance(self.srv.source, server.Simulator):
+            self.srv.source.dropout = not self.srv.source.dropout
+            on = self.srv.source.dropout
+            self.b_drop.configure(text='Ripristina segnale' if on else 'Simula perdita segnale')
+            self.log('Simulazione: segnale GPS ' + ('perso' if on else 'ripristinato'))
+
+    def save_trail(self):
+        if not self.srv:
+            return
+        fn = filedialog.asksaveasfilename(
+            title='Salva la scia registrata', defaultextension='.gpx', initialdir=server.HERE,
+            initialfile=time.strftime('scia_%Y-%m-%d_%H%M.gpx'), filetypes=[('Tracce GPX', '*.gpx')])
+        if not fn:
+            return
+        try:
+            with open(fn, 'w', encoding='utf-8') as f:
+                f.write(self.srv.race.trail_gpx())
+            self.log(f'Scia salvata in {fn}')
+        except OSError as e:
+            messagebox.showerror('Errore', str(e))
+
+    def race_action(self, act):
+        if not self.srv:
+            return
+        if act == 'reset' and not messagebox.askyesno('Azzera', 'Azzerare tempo e avanzamento della gara?'):
+            return
+        self.srv.race.admin(act, {})
+        self.log({'start': 'Partenza!', 'finish': 'Arrivo registrato', 'resume': 'Arrivo annullato',
+                  'reset': 'Gara azzerata'}[act])
+
+    # ------------------------------------------------------------------ link
+    def _clear_links(self):
+        for wd in self.links_frame.winfo_children():
+            wd.destroy()
+
+    def _link_row(self, r, label, url, note=''):
+        ttk.Label(self.links_frame, text=label, style='Card.TLabel').grid(row=r, column=0, sticky='w', pady=2,
+                                                                           padx=(0, 10))
+        lk = tk.Label(self.links_frame, text=url.replace('http://', ''), fg=LINK, bg=CARD, cursor='hand2',
+                      font=(self.f_base[0], 10, 'underline'))
+        lk.grid(row=r, column=1, sticky='w')
+        lk.bind('<Button-1>', lambda e: webbrowser.open(url))
+        ttk.Button(self.links_frame, text='Copia', width=6, command=lambda: self.copy(url)).grid(row=r, column=2, padx=3)
+        ttk.Button(self.links_frame, text='Apri', width=5, command=lambda: webbrowser.open(url)).grid(row=r, column=3)
+        if note:
+            ttk.Label(self.links_frame, text=note, style='Mut.TLabel').grid(row=r + 1, column=1, columnspan=3,
+                                                                           sticky='w')
+
+    def _show_links(self):
+        self._clear_links()
+        u = self.srv.urls()
+        r = 0
+        for i, url in enumerate(u['spettatori']):
+            self._link_row(r, 'Spettatori (rete locale)' if i == 0 else '   altra rete', url)
+            r += 1
+        self._link_row(r, 'Su questo PC', u['locale'])
+        r += 1
+        self._link_row(r, 'Pannello di controllo', u['admin'], 'solo per te: contiene la chiave, non condividerlo')
+        r += 2
+        hint = ('Chi guarda deve essere sulla stessa rete (Wi-Fi o hotspot) del PC. '
+                'Se dagli altri dispositivi non si apre, controlla il firewall')
+        hint += (f': sudo ufw allow {self.srv.http_port}/tcp' if sys.platform.startswith('linux') else '.')
+        ttk.Label(self.links_frame, text=hint, style='Mut.TLabel', wraplength=500).grid(
+            row=r, column=0, columnspan=4, sticky='w', pady=(6, 0))
+
+    def copy(self, txt):
+        self.clipboard_clear()
+        self.clipboard_append(txt)
+        self.log(f'Copiato: {txt}')
+
+    # ------------------------------------------------------------------ aggiornamento
+    def tick(self):
+        while not self.logq.empty():
+            self.t_log.configure(state='normal')
+            self.t_log.insert('end', self.logq.get() + '\n')
+            lines = int(self.t_log.index('end-1c').split('.')[0])
+            if lines > 300:
+                self.t_log.delete('1.0', f'{lines - 300}.0')
+            self.t_log.see('end')
+            self.t_log.configure(state='disabled')
+        if self.srv:
+            self.update_view(self.srv.race.snapshot(), self.srv.race.sky_snapshot())
+        else:
+            self.pill.configure(text='  FERMO  ', bg='#12233a', fg=MUT)
+        self.after(1000, self.tick)
+
+    def update_view(self, st, sky):
+        fix = st['fix']
+        stale = not fix or fix['age_s'] > 10
+        gs = st['gps_status']
+        col = OK if (fix and not stale) else (ERR if 'errore' in gs or 'nessun' in gs else WARN)
+        self.l_gpsstat.configure(text='● ' + gs + ('' if not fix or not stale else
+                                                     f'  ·  ultimo fix {fmt_hms(fix["age_s"])} fa'),
+                                 foreground=col)
+        self.st_vals['used'].configure(text=str(fix['sats']) if fix and fix['sats'] is not None and not stale
+                                       else '--')
+        self.st_vals['view'].configure(text=str(len(sky)) if sky else '--')
+        self.st_vals['hdop'].configure(text=f'{fix["hdop"]:.1f}' if fix and fix.get('hdop') and not stale else '--')
+        self.st_vals['speed'].configure(text=f'{fix["speed_kmh"]:.0f} km/h' if fix and fix['speed_kmh'] is not None
+                                        and not stale else '--')
+        if fix:
+            self.l_pos.configure(text=f'Posizione: {fix["lat"]:.6f}, {fix["lon"]:.6f}'
+                                      + (f'  ·  quota {fix["ele"]:.0f} m' if fix.get('ele') is not None else '')
+                                      + (f'  ·  distanza dalla traccia {st["offtrack_m"]:.0f} m'
+                                         if st['offtrack_m'] is not None else ''))
+        self.draw_sky(sky)
+
+        ph = st['phase']
+        pill = {'attesa': ('  IN ATTESA PARTENZA  ', '#12233a', MUT), 'gara': ('  ● LIVE  ', '#13300a', OK),
+                'arrivato': ('  ARRIVATO  ', '#07313b', ACC)}[ph]
+        self.pill.configure(text=pill[0], bg=pill[1], fg=pill[2])
+        if st['estimated'] and ph == 'gara':
+            e = st['est']
+            self.l_phase.configure(text=f'POSIZIONE STIMATA · GPS assente da {fmt_hms(e["since_s"])} · '
+                                        f'{e["kmh"]:.1f} km/h ({"media misurata" if e["src"] == "media" else "fissa"})',
+                                   foreground=WARN)
+            self.pill.configure(text='  ● LIVE · STIMA  ', bg='#2a2108', fg=WARN)
+        else:
+            self.l_phase.configure(text={'attesa': 'In attesa della partenza', 'gara': 'Gara in corso',
+                                         'arrivato': 'Arrivato'}[ph], foreground=MUT)
+        el = ((st['finish_ts'] or st['server_now']) - st['start_ts']) if st['start_ts'] else 0
+        self.l_elapsed.configure(text=fmt_hms(el))
+        self.l_done.configure(text=f'Percorsi  {st["progress_m"] / 1000:.2f} km')
+        self.l_left.configure(text='Mancano  —' if st['remaining_m'] is None
+                              else f'Mancano  {st["remaining_m"] / 1000:.2f} km')
+        self.pb.configure(value=st['pct'] or 0)
+        extra = 'senza percorso' if st['pct'] is None else f'{st["pct"]:.1f}%'
+        if st['start_ts']:
+            extra += '  ·  partenza ' + time.strftime('%H:%M', time.localtime(st['start_ts']))
+        if st['avg_kmh']:
+            extra += f'  ·  media {st["avg_kmh"]} km/h'
+        if st['eta_ts']:
+            extra += '  ·  arrivo stimato ' + time.strftime('%H:%M', time.localtime(st['eta_ts']))
+        self.l_extra.configure(text=extra)
+        self.l_trail.configure(text=f'Scia registrata: {st["trail_n"]} punt{"o" if st["trail_n"] == 1 else "i"}'
+                               if st['trail_n'] else
+                               'La scia si registra dalla partenza')
+
+    def draw_sky(self, sky):
+        c = self.sky
+        c.delete('all')
+        W, H = max(c.winfo_width(), 200), max(c.winfo_height(), 120)
+        if not sky:
+            c.create_text(W / 2, H / 2, text='Nessun satellite ricevuto (ancora)', fill=MUT,
+                          font=self.f_base)
+            return
+        top, bot, left = 18, 34, 34
+        maxsnr = 50
+        for v in (10, 20, 30, 40, 50):
+            y = H - bot - (H - top - bot) * v / maxsnr
+            c.create_line(left, y, W - 8, y, fill='#1c222b')
+            c.create_text(left - 6, y, text=str(v), fill=MUT, anchor='e', font=self.f_small)
+        c.create_text(left, 8, text='Segnale (dB-Hz) per satellite', fill=MUT, anchor='w', font=self.f_small)
+        n = len(sky)
+        bw = min(34, (W - left - 10) / n)
+        for i, (system, prn, el, az, snr) in enumerate(sky):
+            x0 = left + 4 + i * bw
+            h = (H - top - bot) * min(snr or 0, maxsnr) / maxsnr
+            col = SYS_COL.get(system, MUT) if (snr or 0) >= 1 else '#333a45'
+            c.create_rectangle(x0, H - bot - max(h, 2), x0 + bw - 4, H - bot, fill=col, outline='')
+            if snr:
+                c.create_text(x0 + (bw - 4) / 2, H - bot - h - 7, text=str(snr), fill=TXT, font=self.f_small)
+            c.create_text(x0 + (bw - 4) / 2, H - bot + 9, text=str(prn), fill=TXT, font=self.f_small)
+            c.create_text(x0 + (bw - 4) / 2, H - bot + 22, text=system[:3], fill=SYS_COL.get(system, MUT),
+                          font=(self.f_base[0], 7))
+
+    def on_close(self):
+        if self.srv:
+            if not messagebox.askyesno('Esci', 'Il tracking è attivo: la pagina degli spettatori si fermerà. Uscire?'):
+                return
+            self.stop(ask_save=True)
+        self.destroy()
+
+
+if __name__ == '__main__':
+    try:
+        App().mainloop()
+    except tk.TclError as e:
+        print('Impossibile aprire la finestra:', e)

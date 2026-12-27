@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+stato_gara.json
+scia_registrata.json
+impostazioni_gui.json
+scia_*.gpx
