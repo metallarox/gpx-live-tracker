@@ -14,6 +14,7 @@
   finestra e nella pagina, nuova icona.
 - **QR code** nella finestra verso la pagina spettatori (stessa rete Wi-Fi); un clic lo apre in grande
   da mostrare al pubblico.
+- Percorso di prova `Prova_Codroipo_Villa_Manin.gpx` (via Marcotti, Codroipo → Villa Manin, 1,84 km).
 - Pulsante "Simula perdita segnale" in modalità simulazione, per provare la stima.
 - Corretto: il pannello di controllo non compare più agli spettatori senza chiave.
 - Opzioni da riga di comando `--stima media|fissa|off`, `--stima-kmh`, `--stima-dopo`.

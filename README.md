@@ -24,7 +24,9 @@ l'orario di arrivo stimato e il profilo altimetrico. Il GPS è collegato al PC v
 - `gui.py` - **interfaccia grafica** (si parte da qui)
 - `server.py` - motore: legge il GPS, calcola l'avanzamento, fa da server web (usabile anche da solo)
 - `index.html` + `static/` - la pagina degli spettatori (Leaflet incluso, nessuna CDN)
-- `FurlRun_2027.gpx` - percorso della gara (125,65 km) · `esempio.gpx` - percorso corto di prova
+- `FurlRun_2027.gpx` - percorso della gara (125,65 km)
+- `Prova_Codroipo_Villa_Manin.gpx` - prova a piedi da via Marcotti (Codroipo) a Villa Manin di Passariano, 1,84 km
+- `esempio.gpx` - percorso sintetico di prova
 - `avvia.sh` / `crea_icona.sh` (Linux) · `avvia.bat` (Windows, da sorgente)
 - `CHANGELOG.md` - storico delle versioni · `version.py` - numero di versione
 

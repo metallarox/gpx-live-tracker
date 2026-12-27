@@ -30,6 +30,7 @@ jobs:
           --add-data "static;static"
           --add-data "FurlRun_2027.gpx;."
           --add-data "esempio.gpx;."
+          --add-data "Prova_Codroipo_Villa_Manin.gpx;."
           --hidden-import serial.tools.list_ports
           gui.py
 
@@ -38,7 +39,7 @@ jobs:
         run: |
           $v = python -c "from version import __version__; print(__version__)"
           New-Item -ItemType Directory -Force pacchetto | Out-Null
-          Copy-Item dist\GPX_Live_Tracker.exe, README.md, CHANGELOG.md, FurlRun_2027.gpx pacchetto\
+          Copy-Item dist\GPX_Live_Tracker.exe, README.md, CHANGELOG.md, FurlRun_2027.gpx, Prova_Codroipo_Villa_Manin.gpx pacchetto\
           Compress-Archive -Path pacchetto\* -DestinationPath "GPX_Live_Tracker_v${v}_Windows.zip"
           "ZIP=GPX_Live_Tracker_v${v}_Windows.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
 
