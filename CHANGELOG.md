@@ -1,6 +1,16 @@
 # Changelog - GPX Live Tracker
 *creato da Elia Parussini*
 
+## v1.4.0 - 2026-12-27
+- **Pagina spettatori personalizzabile** dal programma ("Personalizza pagina spettatori…"):
+  - posizione del pannello: **a destra, a sinistra o sotto** la mappa (sul telefono sempre sotto);
+  - quali informazioni mostrare, in che **ordine** e con che **nome** (per esempio "Km fatti"
+    al posto di "Percorsi"); nuova voce facoltativa **Ora**;
+  - anteprima nella finestra; con il tracking avviato la pagina degli spettatori cambia **da sola**
+    entro un paio di secondi, senza ricaricarla. La scelta viene ricordata.
+- La mappa si riadatta al percorso quando cambia la dimensione o la disposizione della pagina,
+  finché lo spettatore non la sposta a mano.
+
 ## v1.3.0 - 2026-12-27
 - **Stima della posizione quando il GPS si perde** (pensata per le corse podistiche): dopo N secondi
   senza fix (default 15) la posizione prosegue lungo il percorso alla **velocità media misurata**,

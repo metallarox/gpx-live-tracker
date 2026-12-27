@@ -38,6 +38,37 @@ else:
 R = 6371008.8  # raggio medio terrestre [m]
 
 
+# Pannello della pagina spettatori: posizione, voci mostrate, ordine ed etichette (personalizzabili)
+LAYOUT_ITEMS = [('progress', 'Avanzamento'), ('elapsed', 'Tempo trascorso'), ('done', 'Percorsi'),
+                ('left', 'Mancano'), ('speed', 'Velocità'), ('avg', 'Media'), ('start', 'Partenza'),
+                ('eta', 'Arrivo stimato'), ('clock', 'Ora'), ('profile', 'Profilo altimetrico'),
+                ('info', 'Stato GPS')]
+LAYOUT_POS = ('destra', 'sinistra', 'sotto')
+
+
+def default_layout():
+    return {'pos': 'destra', 'items': [{'id': i, 'label': l, 'show': i != 'clock'} for i, l in LAYOUT_ITEMS]}
+
+
+def normalize_layout(lay):
+    """Accetta un layout salvato (anche vecchio o parziale) e lo rende valido."""
+    base = default_layout()
+    if not isinstance(lay, dict):
+        return base
+    names = dict(LAYOUT_ITEMS)
+    items, seen = [], set()
+    for it in lay.get('items') or []:
+        if isinstance(it, dict) and it.get('id') in names and it['id'] not in seen:
+            seen.add(it['id'])
+            label = str(it.get('label') or '').strip()[:40] or names[it['id']]
+            items.append({'id': it['id'], 'label': label, 'show': bool(it.get('show', True))})
+    for it in base['items']:
+        if it['id'] not in seen:
+            items.append(it)
+    pos = lay.get('pos') if lay.get('pos') in LAYOUT_POS else 'destra'
+    return {'pos': pos, 'items': items}
+
+
 def hav(lat1, lon1, lat2, lon2):
     p1, p2 = math.radians(lat1), math.radians(lat2)
     dp, dl = p2 - p1, math.radians(lon2 - lon1)
@@ -192,8 +223,11 @@ class Track:
 class Race:
     """Stato della gara. track=None -> modalità libera (senza percorso: conta i km dalla scia GPS)."""
 
-    def __init__(self, track, title, auto_start, auto_finish, est_mode='media', est_kmh=10.0, est_after=15.0):
+    def __init__(self, track, title, auto_start, auto_finish, est_mode='media', est_kmh=10.0, est_after=15.0,
+                 layout=None):
         self.lock = threading.Lock()
+        self.layout = normalize_layout(layout)
+        self.layout_rev = 1
         # stima della posizione quando il GPS non dà fix: 'off' | 'media' | 'fissa'
         self.est_mode, self.est_kmh, self.est_after = est_mode, float(est_kmh), float(est_after)
         self.last_real = None  # (metri, ts) all'ultimo fix vero durante la gara
@@ -352,6 +386,15 @@ class Race:
             m = min(m, self.track.total - 50)  # la stima non dichiara mai l'arrivo
         return {'m': max(m, base_m), 'kmh': v, 'src': src, 'since': now - (last_ts or self.start_ts)}
 
+    def set_layout(self, layout):
+        with self.lock:
+            self.layout = normalize_layout(layout)
+            self.layout_rev += 1
+
+    def get_layout(self):
+        with self.lock:
+            return {'rev': self.layout_rev, **json.loads(json.dumps(self.layout))}
+
     # ---- comandi
     def _clear_trail(self):
         self.trail, self._anchor, self._pre, self.odo, self._buf = [], None, None, 0.0, []
@@ -441,6 +484,7 @@ class Race:
                 'sats_view': len([v for v in self.sky.values() if now - v[3] < 8]),
                 'gps_status': self.gps_status,
                 'trail_n': len(self.trail), 'trail_rev': self.trail_rev,
+                'layout_rev': self.layout_rev,
                 'estimated': bool(est),
                 'est': None if not est else {
                     'kmh': round(est['kmh'], 1), 'src': est['src'], 'since_s': round(est['since']),
@@ -689,6 +733,8 @@ def make_handler(race, admin_key):
                 self._json(race.snapshot())
             elif path == '/api/track':
                 self._send(200, track_json, 'application/json; charset=utf-8')
+            elif path == '/api/layout':
+                self._json(race.get_layout())
             elif path == '/api/trail':
                 q = parse_qs(urlparse(self.path).query)
                 try:
@@ -762,11 +808,11 @@ class TrackerServer:
 
     def __init__(self, gpx, port='auto', baud=None, http_port=8080, title=None, admin_key=None,
                  auto_start=False, auto_finish=True, sim=None, log=print,
-                 est_mode='media', est_kmh=10.0, est_after=15.0):
+                 est_mode='media', est_kmh=10.0, est_after=15.0, layout=None):
         self.track = Track(gpx) if gpx else None  # nessun GPX -> modalità libera
         self.title = title or (self.track.name if self.track else None) or 'Live tracking'
         self.race = Race(self.track, self.title, auto_start or sim is not None, auto_finish,
-                         est_mode, est_kmh, est_after)
+                         est_mode, est_kmh, est_after, layout)
         self.race.log_event = log
         self.admin_key = admin_key or secrets.token_urlsafe(6)
         self.http_port, self.log = http_port, log

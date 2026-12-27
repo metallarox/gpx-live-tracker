@@ -56,6 +56,19 @@ Su Windows: doppio clic su `avvia.bat` (serve Python da python.org).
 - **Gara**: tempo, km percorsi e mancanti, percentuale, media, arrivo stimato, e i pulsanti
   Partenza ora / Arrivo ora / Annulla arrivo / Azzera; **Salva la scia registrata (GPX)**.
 
+## Personalizzare la pagina degli spettatori
+Con il pulsante **"Personalizza pagina spettatori…"** scegli:
+- **dove sta il pannello** delle informazioni: a destra, a sinistra o sotto la mappa
+  (sul telefono è sempre sotto);
+- **quali voci mostrare** (avanzamento, tempo trascorso, km percorsi e mancanti, velocità, media,
+  partenza, arrivo stimato, ora, profilo altimetrico, stato GPS), **in che ordine** (▲ ▼)
+  e **con che nome** compaiono sulla pagina.
+
+Premi **Applica** o **OK**: se il tracking è avviato, la pagina degli spettatori cambia da sola entro
+un paio di secondi, senza ricaricarla. La scelta resta salvata per i prossimi avvii.
+Le voci che hanno senso solo con un percorso (km mancanti, avanzamento, arrivo stimato, profilo)
+spariscono da sole in modalità libera.
+
 ## Senza percorso (modalità libera)
 Spunta **"Senza percorso"**: niente GPX, i km si contano dalla scia GPS (media mobile sugli ultimi fix
 e filtro sulla velocità, così da fermi non salgono). La pagina mostra la scia che si allunga; non ci sono

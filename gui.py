@@ -221,6 +221,10 @@ class App(tk.Tk):
         self.e_sim.pack(side='left', padx=4)
         ttk.Label(f, text='km/h', style='Card.TLabel').pack(side='left')
         r += 1
+        self.layout = server.normalize_layout(self.cfg.get('layout'))
+        self.b_lay = ttk.Button(c, text='🎨  Personalizza pagina spettatori…', command=self.layout_dialog)
+        self.b_lay.grid(row=r, column=0, columnspan=2, sticky='ew', pady=(10, 0))
+        r += 1
         self.b_go = ttk.Button(c, text='▶  Avvia', style='Go.TButton', command=self.toggle)
         self.b_go.grid(row=r, column=0, columnspan=2, sticky='ew', pady=(12, 0))
         self.inputs = [self.ck_free, self.e_gpx, self.b_gpx, self.e_title, self.cb_port, self.b_ref, self.cb_baud,
@@ -347,7 +351,8 @@ class App(tk.Tk):
         self.cfg.update(free=self.v_free.get(), gpx=self.v_gpx.get(), title=self.v_title.get(), port=self.selected_port() or 'auto',
                         baud=self.v_baud.get(), http=int(self.v_http.get()), auto_start=self.v_astart.get(),
                         auto_finish=self.v_afinish.get(), sim_kmh=self.v_simk.get(),
-                        est_mode=self.est_mode(), est_kmh=self.v_estk.get(), est_after=self.v_esta.get())
+                        est_mode=self.est_mode(), est_kmh=self.v_estk.get(), est_after=self.v_esta.get(),
+                        layout=self.layout)
         try:
             with open(CFG_FILE, 'w', encoding='utf-8') as f:
                 json.dump(self.cfg, f, indent=1)
@@ -431,7 +436,8 @@ class App(tk.Tk):
                                             self.v_title.get().strip() or None,
                                             self.cfg.get('admin_key'), self.v_astart.get(),
                                             self.v_afinish.get(), sim, log=self.log,
-                                            est_mode=self.est_mode(), est_kmh=est_kmh, est_after=est_after)
+                                            est_mode=self.est_mode(), est_kmh=est_kmh, est_after=est_after,
+                                            layout=self.layout)
         except OSError as e:
             self.srv = None
             hint = '\n\nLa porta è già usata: chiudi l\'altro programma o cambia "Porta pagina web".' \
@@ -484,6 +490,149 @@ class App(tk.Tk):
         self._clear_links()
         self.l_links_hint = ttk.Label(self.links_frame, text='Server fermo.', style='Mut.TLabel')
         self.l_links_hint.grid(row=0, column=0, columnspan=3, sticky='w')
+
+    # ------------------------------------------------------------------ pagina spettatori
+    def layout_dialog(self):
+        if getattr(self, '_laywin', None) and self._laywin.winfo_exists():
+            self._laywin.lift()
+            return
+        lay = json.loads(json.dumps(self.layout))
+        win = tk.Toplevel(self, bg=BG)
+        self._laywin = win
+        win.title('Personalizza la pagina spettatori')
+        win.resizable(False, False)
+        win.transient(self)
+        box = tk.Frame(win, bg=CARD, padx=16, pady=14, highlightthickness=1, highlightbackground=LINE)
+        box.pack(fill='both', expand=True, padx=12, pady=12)
+
+        top = tk.Frame(box, bg=CARD)
+        top.pack(fill='x')
+        left = tk.Frame(top, bg=CARD)
+        left.pack(side='left', fill='y')
+        tk.Label(left, text='Dove mettere il pannello delle informazioni', bg=CARD, fg=ACC,
+                 font=(self.f_base[0], 10, 'bold')).pack(anchor='w')
+        v_pos = tk.StringVar(value=lay['pos'])
+        for val, txt in (('destra', 'A destra della mappa'), ('sinistra', 'A sinistra della mappa'),
+                         ('sotto', 'Sotto la mappa')):
+            tk.Radiobutton(left, text=txt, value=val, variable=v_pos, bg=CARD, fg=TXT, selectcolor=FIELD,
+                           activebackground=CARD, activeforeground=TXT, highlightthickness=0,
+                           command=lambda: draw_preview()).pack(anchor='w')
+        tk.Label(left, text='Sul telefono il pannello va sempre sotto la mappa.', bg=CARD, fg=MUT,
+                 font=self.f_small).pack(anchor='w', pady=(4, 0))
+        prev = tk.Canvas(top, width=220, height=130, bg=FIELD, highlightthickness=1, highlightbackground=LINE)
+        prev.pack(side='right', padx=(20, 0))
+
+        tk.Label(box, text='Informazioni da mostrare (spunta, rinomina, cambia ordine)', bg=CARD, fg=ACC,
+                 font=(self.f_base[0], 10, 'bold')).pack(anchor='w', pady=(14, 4))
+        rows = tk.Frame(box, bg=CARD)
+        rows.pack(fill='x')
+        names = dict(server.LAYOUT_ITEMS)
+        vars_ = []
+
+        def sync():  # legge i campi nella lista lay['items']
+            for it, (v_show, v_lab) in zip(lay['items'], vars_):
+                it['show'] = bool(v_show.get())
+                it['label'] = v_lab.get().strip() or names[it['id']]
+
+        def move(i, d):
+            sync()
+            j = i + d
+            if 0 <= j < len(lay['items']):
+                lay['items'][i], lay['items'][j] = lay['items'][j], lay['items'][i]
+                build_rows()
+
+        def build_rows():
+            for w in rows.winfo_children():
+                w.destroy()
+            vars_.clear()
+            tk.Label(rows, text='Mostra', bg=CARD, fg=MUT, font=self.f_small).grid(row=0, column=0, sticky='w')
+            tk.Label(rows, text='Nome sulla pagina', bg=CARD, fg=MUT, font=self.f_small).grid(row=0, column=1,
+                                                                                         sticky='w')
+            tk.Label(rows, text='Voce', bg=CARD, fg=MUT, font=self.f_small).grid(row=0, column=2, sticky='w',
+                                                                               padx=(10, 0))
+            for i, it in enumerate(lay['items']):
+                v_show = tk.BooleanVar(value=it['show'])
+                v_lab = tk.StringVar(value=it['label'])
+                vars_.append((v_show, v_lab))
+                tk.Checkbutton(rows, variable=v_show, bg=CARD, fg=ACC, selectcolor=FIELD, activebackground=CARD,
+                               activeforeground=ACC, highlightthickness=0, command=lambda: (sync(), draw_preview())).grid(
+                    row=i + 1, column=0, sticky='w')
+                e = ttk.Entry(rows, textvariable=v_lab, width=24)
+                e.grid(row=i + 1, column=1, sticky='w', pady=1)
+                note = names[it['id']] + ('  (solo con percorso)' if it['id'] in ('progress', 'left', 'eta',
+                                                                                    'profile') else '')
+                tk.Label(rows, text=note, bg=CARD, fg=MUT, font=self.f_small).grid(row=i + 1, column=2,
+                                                                                   sticky='w', padx=(10, 0))
+                ttk.Button(rows, text='▲', width=3, command=lambda i=i: move(i, -1)).grid(row=i + 1, column=3,
+                                                                                        padx=(10, 2))
+                ttk.Button(rows, text='▼', width=3, command=lambda i=i: move(i, 1)).grid(row=i + 1, column=4)
+            draw_preview()
+
+        def draw_preview():
+            prev.delete('all')
+            W, H, p = 220, 130, 8
+            pos = v_pos.get()
+            if pos == 'sotto':
+                mp, pn = (p, p, W - p, 80), (p, 86, W - p, H - p)
+            elif pos == 'sinistra':
+                mp, pn = (78, p, W - p, H - p), (p, p, 72, H - p)
+            else:
+                mp, pn = (p, p, 142, H - p), (148, p, W - p, H - p)
+            prev.create_rectangle(*mp, fill='#0d1a2c', outline=LINE)
+            prev.create_line(mp[0] + 14, mp[3] - 16, (mp[0] + mp[2]) / 2, (mp[1] + mp[3]) / 2,
+                             mp[2] - 14, mp[1] + 14, fill=ACC, width=3, smooth=True)
+            prev.create_text((mp[0] + mp[2]) / 2, mp[3] - 8, text='mappa', fill=MUT, font=self.f_small)
+            prev.create_rectangle(*pn, fill=CARD, outline=LINE)
+            sync() if vars_ else None
+            shown = [it for it in lay['items'] if it['show']]
+            x0, y0, x1, y1 = pn
+            if pos == 'sotto':
+                n = max(1, len(shown))
+                cw = (x1 - x0 - 4) / min(n, 6)
+                for k, it in enumerate(shown[:12]):
+                    cx = x0 + 2 + (k % 6) * cw
+                    cy = y0 + 3 + (k // 6) * 17
+                    prev.create_rectangle(cx, cy, cx + cw - 3, cy + 14, fill='#12233a', outline='')
+            else:
+                for k, it in enumerate(shown[:11]):
+                    cy = y0 + 3 + k * 10
+                    prev.create_rectangle(x0 + 3, cy, x1 - 3, cy + 7,
+                                          fill=ACC if it['id'] == 'elapsed' else '#12233a', outline='')
+
+        build_rows()
+
+        def collect():
+            sync()
+            return server.normalize_layout({'pos': v_pos.get(), 'items': lay['items']})
+
+        def apply(close=False):
+            self.layout = collect()
+            self._save_cfg()
+            if self.srv:
+                self.srv.race.set_layout(self.layout)
+                self.log('Pagina spettatori aggiornata (gli spettatori la vedono cambiare da sola)')
+            else:
+                self.log('Personalizzazione salvata: sarà usata al prossimo Avvia')
+            if close:
+                win.destroy()
+
+        def reset():
+            d = server.default_layout()
+            lay['items'] = d['items']
+            v_pos.set(d['pos'])
+            build_rows()
+
+        bar = tk.Frame(box, bg=CARD)
+        bar.pack(fill='x', pady=(14, 0))
+        ttk.Button(bar, text='Ripristina predefiniti', command=reset).pack(side='left')
+        ttk.Button(bar, text='OK', style='Go.TButton', command=lambda: apply(True)).pack(side='right')
+        ttk.Button(bar, text='Applica', command=apply).pack(side='right', padx=6)
+        ttk.Button(bar, text='Annulla', command=win.destroy).pack(side='right')
+        win.bind('<Escape>', lambda e: win.destroy())
+        win.update_idletasks()
+        x = self.winfo_rootx() + (self.winfo_width() - win.winfo_reqwidth()) // 2
+        y = self.winfo_rooty() + max(0, (self.winfo_height() - win.winfo_reqheight()) // 2)
+        win.geometry(f'+{max(0, x)}+{max(0, y)}')
 
     def est_mode(self):
         return {v: k for k, v in EST_MODES}.get(self.v_est.get(), 'media')
