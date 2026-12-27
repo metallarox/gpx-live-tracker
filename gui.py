@@ -57,6 +57,9 @@ class App(tk.Tk):
         self.logq = queue.Queue()
         self.ports = []
         self.cfg = self._load_cfg()
+        self._unpack_bundled_gpx()
+        if self.cfg.get('gpx') and not os.path.isfile(self.cfg['gpx']):
+            self.cfg.pop('gpx')  # file spostato o cartella temporanea: torna al predefinito
         self._style()
         self._build()
         self.refresh_ports()
@@ -310,6 +313,19 @@ class App(tk.Tk):
         tk.Label(foot, text=f'GPX Live Tracker v{server.__version__}  ·  creato da Elia Parussini · IV3HGA', bg=BG, fg=MUT, font=self.f_small).pack(side='right')
 
     # ------------------------------------------------------------------ config
+    def _unpack_bundled_gpx(self):
+        """Eseguibile: copia accanto all'exe i percorsi inclusi, così restano dopo la chiusura."""
+        if os.path.abspath(server.RES) == os.path.abspath(server.HERE):
+            return
+        try:
+            import shutil
+            for n in os.listdir(server.RES):
+                dst = os.path.join(server.HERE, n)
+                if n.lower().endswith('.gpx') and not os.path.exists(dst):
+                    shutil.copy2(os.path.join(server.RES, n), dst)
+        except OSError:
+            pass
+
     def _default_gpx(self):
         for d in dict.fromkeys((server.HERE, server.RES)):
             try:
