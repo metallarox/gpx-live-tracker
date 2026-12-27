@@ -19,7 +19,7 @@ jobs:
           python-version: '3.12'
 
       - name: Dipendenze
-        run: python -m pip install --upgrade pip pyinstaller pyserial
+        run: python -m pip install --upgrade pip pyinstaller pyserial qrcode
 
       - name: Compila GPX_Live_Tracker.exe
         run: >

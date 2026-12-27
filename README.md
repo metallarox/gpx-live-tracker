@@ -47,6 +47,8 @@ Su Windows: doppio clic su `avvia.bat` (serve Python da python.org).
     più reti (Wi-Fi e cavo, per esempio) compaiono tutti gli indirizzi;
   - la stessa pagina su questo PC (`localhost`);
   - il pannello di controllo con la chiave (non condividerlo). La chiave resta la stessa tra un avvio e l'altro.
+  - un **QR code** della pagina spettatori: chi è sulla stessa rete lo inquadra col telefono e la apre.
+    Con un clic sul QR si apre in grande, da mostrare al pubblico (Esc per chiudere).
 - **GPS**: stato, satelliti in uso, satelliti visibili, HDOP, velocità, posizione e distanza dalla traccia,
   più un grafico con il segnale (dB-Hz) di ogni satellite visibile, colorato per costellazione.
 - **Gara**: tempo, km percorsi e mancanti, percentuale, media, arrivo stimato, e i pulsanti

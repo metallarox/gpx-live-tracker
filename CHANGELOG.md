@@ -12,6 +12,8 @@
 - Posizione stimata ben visibile: pallino tratteggiato, valori in giallo, avviso con da quanto manca il GPS.
 - Nuovo stile grafico dal **logo GPX Live Tracker (IV3HGA)**: blu notte, ciano, verde lime; logo nella
   finestra e nella pagina, nuova icona.
+- **QR code** nella finestra verso la pagina spettatori (stessa rete Wi-Fi); un clic lo apre in grande
+  da mostrare al pubblico.
 - Pulsante "Simula perdita segnale" in modalità simulazione, per provare la stima.
 - Corretto: il pannello di controllo non compare più agli spettatori senza chiave.
 - Opzioni da riga di comando `--stima media|fissa|off`, `--stima-kmh`, `--stima-dopo`.

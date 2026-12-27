@@ -17,6 +17,11 @@ from tkinter import ttk, filedialog, messagebox
 
 import server
 
+try:
+    import qrcode  # QR code verso la pagina spettatori (facoltativo)
+except ImportError:
+    qrcode = None
+
 CFG_FILE = os.path.join(server.HERE, 'impostazioni_gui.json')
 AUTO = 'Automatico (cerca il GPS da solo)'
 BAUDS = ['Automatico', '4800', '9600', '38400', '115200']
@@ -40,13 +45,13 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(f'GPX Live Tracker {server.__version__}')
-        self.geometry('1140x860')
+        self.geometry('1280x860')
         try:
             self._icon = tk.PhotoImage(file=os.path.join(server.RES, 'static', 'icona.png'))
             self.iconphoto(True, self._icon)
         except tk.TclError:
             pass
-        self.minsize(980, 680)
+        self.minsize(1180, 760)
         self.configure(bg=BG)
         self.srv = None
         self.logq = queue.Queue()
@@ -251,10 +256,21 @@ class App(tk.Tk):
         self.l_trail.grid(row=7, column=0, columnspan=2, sticky='w')
 
         # ---- pagine web
-        w = self.card(right, 'Pagine web')
-        w.pack(fill='x')
+        wc = self.card(right, 'Pagine web')
+        wc.pack(fill='x')
+        wc.columnconfigure(0, weight=1)
+        w = ttk.Frame(wc, style='Card.TFrame')
+        w.grid(row=0, column=0, sticky='nsew')
         w.columnconfigure(1, weight=1)
         self.links_frame = w
+        qf = ttk.Frame(wc, style='Card.TFrame')
+        qf.grid(row=0, column=1, sticky='ne', padx=(10, 0))
+        self.qr = tk.Canvas(qf, width=124, height=124, bg=CARD, highlightthickness=0, cursor='hand2')
+        self.qr.pack()
+        self.qr.bind('<Button-1>', lambda e: self.qr_big())
+        self.l_qr = ttk.Label(qf, text='', style='Mut.TLabel', justify='center')
+        self.l_qr.pack()
+        self.qr_url = None
         self.l_links_hint = ttk.Label(w, text='Premi "Avvia": qui compariranno i link alle pagine.',
                                       style='Mut.TLabel')
         self.l_links_hint.grid(row=0, column=0, columnspan=3, sticky='w')
@@ -448,6 +464,7 @@ class App(tk.Tk):
             b.state(['disabled'])
         self.b_go.configure(text='▶  Avvia', style='Go.TButton')
         self.b_drop.grid_remove()
+        self.clear_qr()
         self._clear_links()
         self.l_links_hint = ttk.Label(self.links_frame, text='Server fermo.', style='Mut.TLabel')
         self.l_links_hint.grid(row=0, column=0, columnspan=3, sticky='w')
@@ -515,11 +532,64 @@ class App(tk.Tk):
         r += 1
         self._link_row(r, 'Pannello di controllo', u['admin'], 'solo per te: contiene la chiave, non condividerlo')
         r += 2
+        self.draw_qr(u['spettatori'][0])
         hint = ('Chi guarda deve essere sulla stessa rete (Wi-Fi o hotspot) del PC. '
                 'Se dagli altri dispositivi non si apre, controlla il firewall')
         hint += (f': sudo ufw allow {self.srv.http_port}/tcp' if sys.platform.startswith('linux') else '.')
-        ttk.Label(self.links_frame, text=hint, style='Mut.TLabel', wraplength=500).grid(
+        ttk.Label(self.links_frame, text=hint, style='Mut.TLabel', wraplength=380).grid(
             row=r, column=0, columnspan=4, sticky='w', pady=(6, 0))
+
+    # ------------------------------------------------------------------ QR code
+    @staticmethod
+    def qr_matrix(url):
+        q = qrcode.QRCode(border=0, error_correction=qrcode.constants.ERROR_CORRECT_M)
+        q.add_data(url)
+        q.make(fit=True)
+        return q.get_matrix()
+
+    @staticmethod
+    def paint_qr(canvas, matrix, size, quiet=3):
+        canvas.delete('all')
+        n = len(matrix) + 2 * quiet
+        cell = size / n
+        canvas.create_rectangle(0, 0, size, size, fill='white', outline='')
+        for y, row in enumerate(matrix):
+            for x, on in enumerate(row):
+                if on:
+                    x0, y0 = (x + quiet) * cell, (y + quiet) * cell
+                    canvas.create_rectangle(x0, y0, x0 + cell + 0.6, y0 + cell + 0.6, fill='#060f1d', outline='')
+
+    def draw_qr(self, url):
+        self.qr_url = url
+        if qrcode is None:
+            self.qr.delete('all')
+            self.l_qr.configure(text='QR: installa\n"qrcode"')
+            return
+        self.paint_qr(self.qr, self.qr_matrix(url), 124)
+        self.l_qr.configure(text='Inquadra col telefono\n(clic: ingrandisci)')
+
+    def clear_qr(self):
+        self.qr_url = None
+        self.qr.delete('all')
+        self.l_qr.configure(text='')
+
+    def qr_big(self):
+        if not self.qr_url or qrcode is None:
+            return
+        win = tk.Toplevel(self, bg=BG)
+        win.title('Pagina spettatori - QR code')
+        side = min(self.winfo_screenheight() - 220, 640)
+        tk.Label(win, text=self.srv.title if self.srv else '', bg=BG, fg=TXT,
+                 font=(self.f_base[0], 20, 'bold')).pack(pady=(16, 4))
+        tk.Label(win, text='Inquadra per seguire la corsa in diretta', bg=BG, fg=ACC,
+                 font=(self.f_base[0], 13)).pack()
+        cv = tk.Canvas(win, width=side, height=side, bg='white', highlightthickness=0)
+        cv.pack(padx=30, pady=14)
+        self.paint_qr(cv, self.qr_matrix(self.qr_url), side, quiet=4)
+        tk.Label(win, text=self.qr_url, bg=BG, fg=TXT, font=(self.f_base[0], 14)).pack()
+        tk.Label(win, text='Il telefono deve essere sulla stessa rete Wi-Fi del PC', bg=BG, fg=MUT,
+                 font=self.f_small).pack(pady=(2, 16))
+        win.bind('<Escape>', lambda e: win.destroy())
 
     def copy(self, txt):
         self.clipboard_clear()
